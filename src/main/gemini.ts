@@ -356,6 +356,32 @@ export function observeGeminiPage(body: unknown, now = Date.now()): { ok: boolea
   return { ok: true, commands: handed, ...(stop.length ? { stop } : {}) };
 }
 
+const tabSchema = z.object({
+  tab: z.number().int().nonnegative(), event: z.enum(['discarded', 'frozen', 'focus']),
+  discarded: z.boolean(), frozen: z.boolean(), active: z.boolean(), resident: z.boolean().nullable(),
+  windowFocused: z.boolean(), windowState: z.string().max(20),
+});
+
+/**
+ * The browser's own word on a Gemini tab (extension background.js): discarded, frozen, or what
+ * focusing it did. Logged, so a stall can be told apart from a tab the browser unloaded. A tab
+ * discarded mid-answer has lost its page: its send is followed in another page at once.
+ */
+export function noteGeminiTab(body: unknown, now = Date.now()): { ok: boolean } {
+  const parsed = tabSchema.safeParse(body);
+  if (!parsed.success) return { ok: false };
+  const t = parsed.data;
+  const send = commands.find(c => c.kind === 'send' && c.tab === t.tab && ['claimed', 'sending', 'sent'].includes(c.stage));
+  logInfo(`gemini: tab ${t.tab} ${t.event}: discarded=${t.discarded} frozen=${t.frozen} active=${t.active} resident=${t.resident ?? 'unknown'} ` +
+    `window=${t.windowState || '?'}${t.windowFocused ? ',focused' : ''}${send ? ` (send ${send.id.slice(0, 8)} ${send.stage})` : ''}`);
+  if (t.discarded && send?.stage === 'sent' && send.conversationId) {
+    pages.delete(t.tab);
+    Object.assign(send, { stage: 'queued', watch: true, reload: false, preferTab: undefined, tab: null, openPage: true, updatedAt: now });
+    changed();
+  }
+  return { ok: true };
+}
+
 const resultSchema = z.object({
   id: z.string().uuid(),
   tab: z.number().int().nonnegative(),
@@ -749,6 +775,10 @@ function autoAdd(app: GeminiApp, url: string, urlHash: string, now: number): boo
   }
   // One page fills one app at a time: a pending fill (the other connector's too) goes first.
   if (commands.some(c => c.kind === 'fill-app' && !settled(c))) return false;
+  // A new quick tunnel can take a minute to answer from outside. An add before then fails: Gemini
+  // cannot reach the app, so all 3 tries ended "verify-failed" within 30 s (live 2026-11-28). The add
+  // waits for the check to say the tunnel answers, at most TUNNEL_WAIT_MS after the change (the sweep calls again).
+  if (address && !(reach?.urlHash === address.urlHash && reach.ok) && now - address.since < TUNNEL_WAIT_MS) return false;
   const queued = queueGeminiFill(url, app);
   if (!queued.ok) return false;
   autoFills[app] = { id: queued.id, urlHash, at: now, tries };

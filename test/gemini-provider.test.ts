@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, initConfigPath, saveConfig } from '../src/main/config.js';
 import { flushDurable, initDurableStore, readDurable, resetDurableForTests, writeDurableSoon } from '../src/main/durable.js';
 import {
-  AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, LOST_SEND_GRACE_MS, TAB_GONE_MS, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, observeGeminiPage,
+  AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, LOST_SEND_GRACE_MS, TAB_GONE_MS, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, TUNNEL_WAIT_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, noteGeminiTab, observeGeminiPage,
   queueGeminiFill, queueGeminiSend, requestGeminiModes, resetGeminiForTests, restoreGemini, saveGeminiSettings, sweep,
 } from '../src/main/gemini.js';
 import { geminiUrlFingerprint } from '../src/shared/gemini.js';
@@ -534,6 +534,36 @@ describe('Gemini models read by themselves', () => {
 describe('Gemini app added again when the tunnel address changes', () => {
   const address = (host: string) => `https://${host}.trycloudflare.com/mcp/core/${'a'.repeat(43)}`;
   const fills = () => geminiStatus().commands.filter(c => c.kind === 'fill-app');
+  // The tunnel answers from outside (checked once the address is followed): an add waits for that.
+  beforeEach(() => configureGemini({ changed: () => undefined, probeAddress: () => true }));
+  const reached = async (url: string) => {
+    // A check still running for an earlier address goes first (one check at a time).
+    await new Promise(resolve => setTimeout(resolve, 0));
+    followGeminiAddress(url);
+    await vi.waitFor(() => expect(geminiStatus().reach).toMatchObject({ urlHash: geminiUrlFingerprint(url), ok: true }));
+  };
+
+  it('waits to re-add the app until the new tunnel answers from outside, at most TUNNEL_WAIT_MS', async () => {
+    expect(saveGeminiSettings({ givenUrlHash: geminiUrlFingerprint(address('old-name')) })).toEqual({ ok: true });
+    let up = false;
+    configureGemini({ changed: () => undefined, probeAddress: () => up });
+    const start = Date.now();
+    expect(followGeminiAddress(address('new-name'), start)).toBe(false);
+    await vi.waitFor(() => expect(geminiStatus().reach).toMatchObject({ ok: false }));
+    expect(followGeminiAddress(address('new-name'), start + 10_000)).toBe(false);
+    expect(fills()).toEqual([]);
+    // It answers (checked again REACH_RETRY_MS later): the add is queued on the next follow.
+    up = true;
+    followGeminiAddress(address('new-name'), Date.now() + REACH_RETRY_MS);
+    await vi.waitFor(() => expect(geminiStatus().reach).toMatchObject({ ok: true }));
+    expect(followGeminiAddress(address('new-name'))).toBe(true);
+    // One that never answers is added anyway once TUNNEL_WAIT_MS passed.
+    up = false;
+    expect(followGeminiAddress(address('dead-name'), start)).toBe(false);
+    cancelGeminiCommand(fills()[0]!.id);
+    expect(followGeminiAddress(address('dead-name'), start + 1000)).toBe(false);
+    expect(followGeminiAddress(address('dead-name'), start + TUNNEL_WAIT_MS)).toBe(true);
+  });
 
   it('queues one fill for a new address, none for the same one or while one is pending, and retries a failed one', async () => {
     // Gemini on the Core quick tunnel itself (no tunnel of its own beside OpenAI's) is followed too.
@@ -542,6 +572,7 @@ describe('Gemini app added again when the tunnel address changes', () => {
     expect(followGeminiAddress(null)).toBe(false);
     expect(fills()).toEqual([]);
 
+    await reached(address('new-name'));
     expect(followGeminiAddress(address('new-name'))).toBe(true);
     const [queued] = fills();
     expect(queued).toMatchObject({ stage: 'queued' });
@@ -572,6 +603,7 @@ describe('Gemini app added again when the tunnel address changes', () => {
     expect(geminiStatus().autoFill?.retryAt).toBeNull();
     expect(followGeminiAddress(address('new-name'), at + 3_600_000)).toBe(false);
     // A later address starts over.
+    await reached(address('newer-name'));
     expect(followGeminiAddress(address('newer-name'))).toBe(true);
     expect(fills()).toHaveLength(AUTO_FILL_TRIES + 1);
   });
@@ -617,8 +649,9 @@ describe('Gemini app added again when the tunnel address changes', () => {
     expect(saveGeminiSettings({ verifiedUrlHash: geminiUrlFingerprint(address('x')) })).toMatchObject({ ok: false });
   });
 
-  it('does not retry a re-add the person cancelled', () => {
+  it('does not retry a re-add the person cancelled', async () => {
     expect(saveGeminiSettings({ givenUrlHash: geminiUrlFingerprint(address('old-name')) })).toEqual({ ok: true });
+    await reached(address('new-name'));
     expect(followGeminiAddress(address('new-name'))).toBe(true);
     expect(cancelGeminiCommand(fills()[0]!.id)).toMatchObject({ ok: true });
     expect(geminiStatus().autoFill?.retryAt).toBeNull();
@@ -644,6 +677,7 @@ describe('Gemini app added again when the tunnel address changes', () => {
     expect(geminiStatus().settings).toMatchObject({ givenPluginsUrlHash: geminiUrlFingerprint(plugins('one')), givenUrlHash: geminiUrlFingerprint(address('one')), verifiedUrlHash: null });
     expect(followGeminiPluginsAddress(plugins('one'))).toBe(false);
     // A new tunnel address: Core goes first, Plugins waits for it, then follows.
+    await reached(address('two'));
     expect(followGeminiAddress(address('two'))).toBe(true);
     expect(followGeminiPluginsAddress(plugins('two'))).toBe(false);
     const core = fills().at(-1)!;
@@ -686,7 +720,7 @@ describe('Gemini app added again when the tunnel address changes', () => {
     const plugins = `https://two.trycloudflare.com/mcp/plugins/${'b'.repeat(43)}`;
     expect(saveGeminiSettings({ givenUrlHash: geminiUrlFingerprint(address('one')) })).toEqual({ ok: true });
     // The address changed but the follower has not queued the add yet: the send already waits.
-    followGeminiAddress(address('one'));
+    await reached(address('one'));
     followGeminiPluginsAddress(null);
     const queued = queueGeminiSend({ prompt: 'continue' });
     expect(queued.ok).toBe(true);
@@ -765,6 +799,23 @@ describe('Gemini sends that lose their page or meet a busy chat', () => {
     // Tab 1 was only frozen and wakes up still following: it is told to stop, so cards are not pressed twice.
     expect(observeGeminiPage({ tab: 1, snapshot: page({ conversationId: CHAT, running: [id] }) }, start + TAB_GONE_MS + 3000)).toMatchObject({ stop: [id] });
     expect(observeGeminiPage({ tab: 3, snapshot: page({ conversationId: CHAT, running: [id] }) }, start + TAB_GONE_MS + 3000).stop).toBeUndefined();
+  });
+
+  it('follows a reply at once in another page when the browser discards its tab, and only records a focus or freeze', async () => {
+    const { id } = queueGeminiSend({ prompt: 'build it', conversation: CHAT }) as { id: string };
+    const start = Date.now();
+    sends(1, { running: [] }, start);
+    await completeGeminiCommand({ id, tab: 1, stage: 'sending' }, start);
+    await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: CHAT }, start);
+    const state = (event: string, fields: Record<string, unknown> = {}) => noteGeminiTab({ tab: 1, event, discarded: false, frozen: false,
+      active: false, resident: true, windowFocused: false, windowState: 'normal', ...fields }, start + 1000);
+    expect(noteGeminiTab({ tab: 1, event: 'eaten' })).toEqual({ ok: false });
+    expect(state('focus')).toEqual({ ok: true });
+    expect(state('frozen', { frozen: true })).toEqual({ ok: true });
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'sent' });
+    expect(state('discarded', { discarded: true })).toEqual({ ok: true });
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'queued' });
+    expect(geminiPagesToOpen(start + 1000)).toEqual([`https://gemini.google.com/app/${CHAT}`]);
   });
 
   it('never lets a send skip the go-ahead: "sent" from claimed is taken only to follow a reply', async () => {

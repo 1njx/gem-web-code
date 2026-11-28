@@ -9,6 +9,29 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.5] — Gemini tabs stay loaded and approval cards get pressed
+
+### Fixed
+
+- **A Gemini tab is no longer unloaded mid-answer.** The browser could discard a Gemini tab in
+  the background while it was answering: only ChatGPT tabs were kept loaded. A Gemini tab running a
+  message or setup is now kept loaded until it finishes. If the browser discards it anyway, the app
+  follows the reply in another tab at once.
+- **Approval cards are pressed on a shown tab.** Before Full access (or your choice in the app)
+  presses a card in a hidden tab, the tab is brought to the front and given a few seconds to show.
+  When Windows does not let the browser come forward, the card is pressed anyway, and once more
+  when the tab shows if it is still waiting a minute later. A card on a shown tab is still pressed
+  only once.
+- **Re-adding the apps after a restart waits for the new tunnel.** A new quick tunnel can take a
+  minute to answer from outside. The re-add ran at once, Gemini could not reach the app, and all 3
+  tries failed within 30 seconds ("verify-failed"). It now waits until the tunnel answers (up to 5
+  minutes).
+
+### Added
+
+- **The log says what happened to a Gemini tab.** app.log records when the browser discards or
+  freezes a Gemini tab, and what bringing it to the front did.
+
 ## [2.3.4] — Gemini sends no longer stall
 
 ### Fixed

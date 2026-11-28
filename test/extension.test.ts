@@ -2339,6 +2339,42 @@ describe('active agent tab discard protection', () => {
     expect(worker.windowsUpdate).not.toHaveBeenCalled();
   });
 
+  it('keeps a Gemini tab from being discarded while it runs a command, and tells the app what focusing did', async () => {
+    const posted: Array<[string, Record<string, unknown>]> = [];
+    const worker = loadWorker({
+      local: new FakeStorageArea(paired), session: new FakeStorageArea(),
+      fetch: vi.fn(async (input: string, init?: { body?: string }) => {
+        const path = new URL(input).pathname;
+        if (path === '/hello') return response(200, { app: 'chat-on-steroids', paired: true });
+        if (path.startsWith('/gemini/')) { posted.push([path, JSON.parse(init?.body || '{}')]); return response(200, { ok: true, commands: [] }); }
+        return response(200, { ok: true, repairs: [] });
+      }),
+      tabsGet: async () => ({ id: 12, windowId: 7, url: 'https://gemini.google.com/app/abc', status: 'complete', active: true, autoDiscardable: false }),
+      windowsGet: async () => ({ focused: false, state: 'normal' } as { focused?: boolean })
+    });
+    const from = (autoDiscardable?: boolean) => ({ tab: { id: 12, autoDiscardable }, url: 'https://gemini.google.com/app/abc' });
+    // Edge can leave autoDiscardable out of a message's sender tab: unset counts as discardable.
+    await worker.sendFrom({ type: 'gemini_state', snapshot: { running: ['send-1'] } }, from(undefined));
+    expect(worker.tabsUpdate).toHaveBeenCalledWith(12, { autoDiscardable: false });
+    worker.tabsUpdate.mockClear();
+    await worker.sendFrom({ type: 'gemini_state', snapshot: { running: [] } }, from(undefined));
+    expect(worker.tabsUpdate).not.toHaveBeenCalled();
+    await worker.sendFrom({ type: 'gemini_state', snapshot: { running: ['send-1'] } }, from(true));
+    expect(worker.tabsUpdate).toHaveBeenCalledWith(12, { autoDiscardable: false });
+    worker.tabsUpdate.mockClear();
+    // Still running and already resident: nothing to change. Done: discardable again.
+    await worker.sendFrom({ type: 'gemini_state', snapshot: { running: ['send-1'] } }, from(false));
+    expect(worker.tabsUpdate).not.toHaveBeenCalled();
+    await worker.sendFrom({ type: 'gemini_state', snapshot: { running: [] } }, from(false));
+    expect(worker.tabsUpdate).toHaveBeenCalledWith(12, { autoDiscardable: true });
+    worker.tabsUpdate.mockClear();
+    await worker.sendFrom({ type: 'gemini_focus' }, from(true));
+    // Focus comes only from a page running a command: kept loaded before the tab is shown.
+    expect(worker.tabsUpdate.mock.calls[0]).toEqual([12, { autoDiscardable: false }]);
+    await vi.waitFor(() => expect(posted.find(([path]) => path === '/gemini/tab')?.[1]).toMatchObject({
+      tab: 12, event: 'focus', active: true, resident: true, windowFocused: false, windowState: 'normal', discarded: false, frozen: false }));
+  });
+
   // CodeRabbit on #2027: taking a chat is not showing it. A show that fails is reported, so the app can
   // show it again instead of counting it as done.
   it('reports a chat it could not show', async () => {

@@ -1,5 +1,5 @@
 import { modelSelectionDiagnostic, type ModelSelectionDiagnostic } from '../shared/model-selection-diagnostic.js';
-import { completeGeminiCommand, geminiPagesToOpen, observeGeminiPage } from './gemini.js';
+import { completeGeminiCommand, geminiPagesToOpen, noteGeminiTab, observeGeminiPage } from './gemini.js';
 import { geminiNativeId, providerConversationUrl } from '../shared/providers.js';
 import { nextWorkerArchive, onWorkerChatReady, readyForWake, settleWorkerArchive } from './worker-archive.js';
 import { considerTurnRotation, noteRotationDeclined, noteStopFallback, stopFallbackDue, type RotationDeps } from './turn-rotation.js';
@@ -3477,6 +3477,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     // Seen live 2026-11-24: its signed-out page was the only one, so a send waited 3 minutes and failed.
     if (builtInBrowser(req)) { await readBody(req); return json(res, 200, { ok: true, commands: [] }, origin); }
     const reply = observeGeminiPage(await readBody(req));
+    return json(res, reply.ok ? 200 : 400, reply, origin);
+  }
+  if (route === '/gemini/tab' && req.method === 'POST') {
+    const reply = noteGeminiTab(await readBody(req));
     return json(res, reply.ok ? 200 : 400, reply, origin);
   }
   if (route === '/gemini/result' && req.method === 'POST') {

@@ -28,7 +28,8 @@
   const ANSWER_IDLE_MS = 30 * 60_000;
   const ANSWER_LIMIT_MS = 4 * 60 * 60_000;
   // Tests shorten these through CLF_GEMINI_TIMINGS; the page itself cannot reach this isolated world.
-  const TIMINGS = { stallMs: 2 * 60_000, pressWaitMs: 60_000, connectMs: 20_000, connectExtraMs: 60_000, fillReloads: 2, ...globalThis.CLF_GEMINI_TIMINGS };
+  const TIMINGS = { stallMs: 2 * 60_000, pressWaitMs: 60_000, connectMs: 20_000, connectExtraMs: 60_000, fillReloads: 2,
+    focusWaitMs: 5000, settleMs: 500, ...globalThis.CLF_GEMINI_TIMINGS };
   /** How long a reply may sit stuck (no Stop, nothing written, nothing to answer) before the app recovers it. */
   const STALL_MS = TIMINGS.stallMs;
   /** How long a pressed approval card may still show before it is left to the person. */
@@ -82,6 +83,24 @@
     let stuckSince = 0, quietSince = 0, quietKey = '', askedKey = '', askedAt = 0, thought = '', progressKey = '', progressAt = started, toldAt = started;
     // Cards already pressed, by turn and question: Gemini redraws a card's element, never its turn id.
     const pressed = new Map();
+    /**
+     * Presses a card's button on a shown page when it can: a hidden tab is brought to the front and
+     * given focusWaitMs to show (then settleMs to draw), and the button is looked up again after that
+     * wait. Windows may refuse to raise the window, so a still-hidden tab is pressed anyway, noted
+     * as such so it can be pressed once more when it shows.
+     */
+    const press = async (cardKey, ask, pick) => {
+      if (shownState() !== 'visible') {
+        await message({ type: 'gemini_focus' });
+        for (const end = Date.now() + TIMINGS.focusWaitMs; Date.now() < end && shownState() !== 'visible'; ) await sleep(200);
+        if (shownState() === 'visible') await sleep(TIMINGS.settleMs);
+      }
+      const card = dom.turns().at(-1)?.approval;
+      const button = card?.ask === ask ? pick(card) : null;
+      if (!button) return;
+      button.click();
+      pressed.set(cardKey, { at: Date.now(), hidden: shownState() !== 'visible', tries: (pressed.get(cardKey)?.tries ?? 0) + 1 });
+    };
     while (Date.now() - progressAt < ANSWER_IDLE_MS && Date.now() - started < ANSWER_LIMIT_MS) {
       await sleep(700);
       // After an extension reload this copy can no longer report, and the new copy takes the send over
@@ -116,19 +135,23 @@
         // slow to draw it, the page ended on turns Gemini's server never got and stalled (live
         // 2026-11-28), so a card is pressed once. Full access: Always allow on this app's own cards
         // (Core or Plugins); one still waiting a minute later is left to the person, as without it.
+        // The one exception: a press made while the tab was hidden may never have reached Gemini, so
+        // once the tab shows, a card still waiting is pressed one more time (2 presses at most).
         const cardKey = `${last.id}|${approval.ask}`;
-        const pressedAt = pressed.get(cardKey);
-        if (command.alwaysAllow && approval.always && ownApp(approval.app, command.alwaysAllow) && (!pressedAt || Date.now() - pressedAt < PRESS_WAIT_MS)) {
-          if (!pressedAt) { approval.always.click(); pressed.set(cardKey, Date.now()); }
-        } else if (pressedAt && Date.now() - pressedAt < PRESS_WAIT_MS) {
+        const done = pressed.get(cardKey);
+        const waiting = done && Date.now() - done.at < PRESS_WAIT_MS;
+        const again = done && !waiting && done.hidden && done.tries < 2 && shownState() === 'visible';
+        if (command.alwaysAllow && approval.always && ownApp(approval.app, command.alwaysAllow) && (!done || waiting || again)) {
+          if (!done || again) await press(cardKey, approval.ask, card => card.always);
+        } else if (waiting) {
           // A choice from the app was pressed: give Gemini time to take it.
         } else if (askedKey !== `${approval.app}|${approval.ask}` || Date.now() - askedAt > 1500) {
           // Otherwise the person answers it, in Gemini or in the app: the app shows the card, and its
           // reply to this report (repeated while the card waits) carries a choice made there.
           askedKey = `${approval.app}|${approval.ask}`; askedAt = Date.now();
           const reply = await result(command, { stage: 'approval', approval: `${approval.app}: ${approval.ask}`.slice(0, 300) });
-          const button = reply?.choice === 'once' ? approval.once : reply?.choice === 'deny' ? approval.deny : null;
-          if (button && !pressed.has(cardKey)) { button.click(); pressed.set(cardKey, Date.now()); }
+          const choice = reply?.choice === 'once' ? 'once' : reply?.choice === 'deny' ? 'deny' : null;
+          if (choice && (!done || again)) await press(cardKey, approval.ask, card => card[choice]);
         }
         quietSince = 0; quietKey = '';
         continue;

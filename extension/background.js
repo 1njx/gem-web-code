@@ -4605,6 +4605,23 @@ function approvalQuery(message) {
  * A message from this extension's own Gemini content script in a top-level gemini.google.com
  * page. Gemini pages are not registered ChatGPT documents, so they prove themselves this way.
  */
+/** Tells the app a Gemini tab's lifecycle (discarded, frozen, shown), which app.log records. */
+async function geminiTabState(tabId, event) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    const window = await chrome.windows?.get(tab.windowId).catch(() => null);
+    await call('/gemini/tab', { method: 'POST', body: JSON.stringify({ tab: tabId, event,
+      discarded: tab.discarded === true, frozen: tab.frozen === true, active: tab.active === true,
+      resident: typeof tab.autoDiscardable === 'boolean' ? !tab.autoDiscardable : null, windowFocused: window?.focused === true, windowState: String(window?.state ?? '') }) });
+  } catch { /* the tab closed, or the app is not connected */ }
+}
+/** A Gemini tab the browser discarded or froze (called from the tab update listener below). */
+function noteGeminiLifecycle(tabId, changeInfo, tab) {
+  if (changeInfo.discarded === undefined && changeInfo.frozen === undefined) return;
+  if (!/^https:\/\/gemini\.google\.com\//.test(tab?.url || tab?.pendingUrl || '')) return;
+  void geminiTabState(tabId, changeInfo.discarded !== undefined ? 'discarded' : 'frozen');
+}
+
 function geminiSender(sender) {
   if (!sender || sender.id !== chrome.runtime.id || sender.frameId !== 0 || !Number.isInteger(sender.tab?.id)) return null;
   try { return new URL(sender.url || sender.tab.url).origin === 'https://gemini.google.com' ? sender.tab.id : null; }
@@ -4636,6 +4653,12 @@ const HANDLERS = {
   async gemini_state(message, sender) {
     const tab = geminiSender(sender);
     if (tab === null || !message.snapshot || typeof message.snapshot !== 'object') return { ok: false };
+    // A tab running a command is never discarded meanwhile (ChatGPT tabs get the same in maintain();
+    // Gemini tabs had none, so the browser could unload one mid-answer). Set from each report, so a
+    // restarted worker keeps no list; the Web Lock in gemini-awake.js keeps it from being frozen.
+    const resident = Array.isArray(message.snapshot.running) && message.snapshot.running.length > 0;
+    // A message's sender.tab may leave autoDiscardable out (seen live in Edge 2026-11-28): unset is discardable.
+    if ((sender.tab.autoDiscardable !== false) === resident) void chrome.tabs.update(tab, { autoDiscardable: !resident }).catch(() => undefined);
     const reply = await call('/gemini/state', { method: 'POST', body: JSON.stringify({ tab, snapshot: message.snapshot }) });
     return reply.ok ? { ok: true, commands: Array.isArray(reply.data?.commands) ? reply.data.commands : [],
       stop: Array.isArray(reply.data?.stop) ? reply.data.stop : [] } : { ok: false };
@@ -4670,7 +4693,13 @@ const HANDLERS = {
   async gemini_focus(_message, sender) {
     const tabId = geminiSender(sender);
     if (tabId === null) return { ok: false };
-    try { await focusTab(tabId); return { ok: true }; } catch { return { ok: false }; }
+    let ok = true;
+    // A page asks only while it runs a command: kept loaded from here, before its next report says so.
+    await chrome.tabs.update(tabId, { autoDiscardable: false }).catch(() => undefined);
+    try { await focusTab(tabId); } catch { ok = false; }
+    // What focusing really did: Windows may refuse to raise the window while another app is in front.
+    void geminiTabState(tabId, 'focus');
+    return { ok };
   },
   async gemini_result(message, sender) {
     const tab = geminiSender(sender);
@@ -5877,6 +5906,7 @@ chrome.tabs.onRemoved.addListener((id) => {
 // emits loading+URL for history.replaceState; only its exact document can prove that route.
 chrome.tabs.onUpdated.addListener((id, changeInfo, tab) => {
   if (!changeInfo) return;
+  noteGeminiLifecycle(id, changeInfo, tab);
   const documentId = tabDocuments[String(id)];
   // Chrome's InjectionResult owns document identity. Reading the new location in
   // that exact document distinguishes SPA routing from a dying page or reload,
