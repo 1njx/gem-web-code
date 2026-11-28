@@ -80,7 +80,25 @@ interface Command {
   approvalChoice?: { ask: string; choice: GeminiApprovalChoice } | null;
   /** send: Gemini's thinking headlines while it works ("Calculating …"), newest last. */
   thoughts?: string[];
+  /** send: queued by the app itself to continue a send whose reply got stuck; this one's id. */
+  recoveryOf?: string;
+  /** send: how many stuck replies this chain already recovered from. */
+  recoveries?: number;
+  /** send: the page reloads its tab once before sending (a stuck reply stays stuck until then). */
+  reload?: boolean;
+  /** send: already sent; the page only follows the reply (handed back after its page lost it). */
+  watch?: boolean;
+  /** send: the tab to hand it to while that tab reports (a recovery's or a lost send's own tab). */
+  preferTab?: number;
 }
+
+/** How long after "sent" a page must list a send among its running ones before the app takes it back. */
+export const LOST_SEND_GRACE_MS = 15_000;
+/** How long a sent send's tab may be silent (closed, or frozen by the browser) before another page follows its reply. */
+export const TAB_GONE_MS = 2 * 60_000;
+
+/** How many stuck replies in a row the app recovers from by itself before telling the person. */
+const MAX_RECOVERIES = 2;
 
 /** An answer to Gemini's tool approval card, pressed by the page: Allow once or Don't allow. */
 export type GeminiApprovalChoice = 'once' | 'deny';
@@ -97,6 +115,8 @@ const snapshotSchema = z.object({
   turnCount: z.number().int().min(0).max(100_000).catch(0),
   errors: z.array(z.object({ text: z.string().max(500), quota: z.boolean().catch(false), signedOut: z.boolean().catch(false) })).max(5).catch([]),
   localized: z.boolean().catch(false),
+  // The commands the page's script runs (absent from pages older than 2.3.4).
+  running: z.array(z.string().max(64)).max(20).optional().catch(undefined),
 });
 type Snapshot = z.infer<typeof snapshotSchema>;
 
@@ -192,7 +212,17 @@ export function sweep(now = Date.now()): boolean {
   const signedOutOnly = pagesLive && live.every(([, page]) => page.signIn === 'signed-out');
   for (const command of commands) {
     const age = now - command.updatedAt;
-    if (command.stage === 'queued' && age > QUEUE_MS) {
+    // A sent reply whose tab went silent (closed mid-answer, live 2026-11-28) waited out its 35 minutes
+    // unseen: a page showing that chat follows it instead (one is opened), never sending it again.
+    if (command.kind === 'send' && command.stage === 'sent' && command.conversationId && age > TAB_GONE_MS &&
+        !live.some(([tab]) => tab === command.tab)) {
+      logInfo(`gemini: send ${command.id.slice(0, 8)} lost its tab; following its reply in another page`);
+      Object.assign(command, { stage: 'queued', watch: true, reload: false, preferTab: undefined, tab: null, openPage: true, updatedAt: now });
+      any = true;
+    } else if (command.stage === 'queued' && command.kind === 'send' && command.conversationId &&
+        live.some(([, page]) => page.conversationId === command.conversationId && page.generating)) {
+      command.updatedAt = now;
+    } else if (command.stage === 'queued' && age > QUEUE_MS) {
       finish(command, 'failed', !pagesLive ? 'gemini-page-not-connected' : signedOutOnly ? 'signed-out' : 'no-ready-gemini-page'); any = true;
     } else if (command.stage === 'claimed' && age > CLAIM_MS) {
       finish(command, 'failed', 'page-did-not-respond'); any = true;
@@ -226,8 +256,13 @@ function busyTabs(): Set<number> {
  */
 function eligible(command: Command, tab: number, page: Snapshot, live: Array<[number, Snapshot]>, busy: Set<number>): boolean {
   if (page.signIn !== 'signed-in') return false;
+  // A recovery or a lost send goes back to its own tab while that tab reports.
+  if (command.preferTab !== undefined && command.preferTab !== tab && live.some(([other]) => other === command.preferTab)) return false;
   const free = live.filter(([other]) => !busy.has(other));
   if (command.kind === 'stop') return page.conversationId === command.conversationId;
+  // Following a reply needs a page already showing that chat, even mid-answer: another tab (maybe the
+  // person's own chat) is never moved for it; geminiPagesToOpen opens one.
+  if (command.kind === 'send' && command.watch) return page.conversationId === command.conversationId;
   // Filling the custom app form needs no composer: any idle page can open the custom apps page.
   if (command.kind === 'fill-app') return !page.generating;
   if (!page.composerReady) {
@@ -255,6 +290,8 @@ function wire(command: Command): Record<string, unknown> {
     id: command.id, kind: command.kind, prompt: command.prompt, modeId: command.modeId,
     thinkingLevel: command.thinkingLevel, connector: command.connector, conversationId: command.conversationId,
     ...(command.kind === 'fill-app' ? { url: command.url } : {}),
+    ...(command.reload ? { reload: true } : {}),
+    ...(command.watch ? { watch: true } : {}),
     // Only this app's own approvals, never another app's Gemini asks about.
     ...(command.kind === 'send' && settings.fullAccess ? { alwaysAllow: command.connector ?? defaultConnector() ?? GEMINI_CORE_NAME } : {}),
   };
@@ -275,13 +312,25 @@ function modesWanted(page: Snapshot, now: number): boolean {
 }
 
 /** A Gemini page's report. Returns the commands this exact tab should run now. */
-export function observeGeminiPage(body: unknown, now = Date.now()): { ok: boolean; commands: Array<Record<string, unknown>> } {
+export function observeGeminiPage(body: unknown, now = Date.now()): { ok: boolean; commands: Array<Record<string, unknown>>; stop?: string[] } {
   const parsed = z.object({ tab: z.number().int().nonnegative(), snapshot: z.unknown() }).safeParse(body);
   if (!parsed.success) return { ok: false, commands: [] };
   const snapshot = snapshotSchema.parse(parsed.data.snapshot ?? {});
   const { tab } = parsed.data;
   const before = JSON.stringify(pages.get(tab)?.snapshot ?? null);
   pages.set(tab, { snapshot, seenAt: now });
+  // A sent reply this page no longer runs (its tab or the extension reloaded): never sent again, but
+  // handed back to follow the reply, which a lost send left to run out its 35 minutes unseen.
+  // Sends this tab still runs that the app gave to another page: the tab stops following them.
+  const stop = (snapshot.running ?? []).filter(id => commands.some(c => c.id === id && c.kind === 'send' && c.tab !== tab));
+  for (const command of commands) {
+    // A claimed command its page still runs is not silent: adding an app can take minutes when Gemini is slow.
+    if (command.stage === 'claimed' && command.tab === tab && snapshot.running?.includes(command.id)) command.updatedAt = now;
+    if (command.kind !== 'send' || command.stage !== 'sent' || command.tab !== tab || !snapshot.running) continue;
+    if (snapshot.running.includes(command.id) || now - (command.sentAt ?? now) < LOST_SEND_GRACE_MS) continue;
+    logInfo(`gemini: send ${command.id.slice(0, 8)} lost its page script; following its reply again`);
+    Object.assign(command, { stage: 'queued', watch: true, reload: false, preferTab: tab, tab: null, updatedAt: now });
+  }
   if (modesWanted(snapshot, now)) {
     logInfo(`gemini: reading Gemini's models (${catalog ? 'saved list older than 24 h' : 'no saved list'})`);
     newCommand('inspect-modes', { openPage: false }, now);
@@ -295,13 +344,16 @@ export function observeGeminiPage(body: unknown, now = Date.now()): { ok: boolea
     // A claimed command goes back only to its own tab (after that tab navigated for it).
     if (command.stage === 'claimed' && command.tab === tab) { handed.push(wire(command)); continue; }
     if (command.stage !== 'queued' || !eligible(command, tab, snapshot, live, taken)) continue;
+    // A send waits while Gemini's apps are being added again at a new address: one sent meanwhile
+    // reached Gemini as the Plugins app was deleted and re-added, and its answer never came (live 2026-11-28).
+    if (command.kind === 'send' && !command.watch && readdPending(now)) { command.updatedAt = now; continue; }
     if (taken.has(tab) && command.kind !== 'stop') continue;
     command.stage = 'claimed'; command.tab = tab; command.updatedAt = now;
     handed.push(wire(command));
     if (command.kind !== 'stop') taken.add(tab);
   }
   if (handed.length || before !== JSON.stringify(snapshot)) changed();
-  return { ok: true, commands: handed };
+  return { ok: true, commands: handed, ...(stop.length ? { stop } : {}) };
 }
 
 const resultSchema = z.object({
@@ -323,6 +375,7 @@ const resultSchema = z.object({
   modes: z.array(z.unknown()).max(20).optional(),
   thinkingLevels: z.array(z.unknown()).max(8).optional(),
   outcome: z.enum(['filled', 'connected', 'current', 'old']).optional(),
+  watch: z.boolean().optional(),
   existingUrl: z.string().max(600).optional(),
   verified: z.boolean().optional(),
 });
@@ -349,7 +402,9 @@ export async function completeGeminiCommand(body: unknown, now = Date.now()): Pr
     return { ok: true, authorized: true };
   }
   if (result.stage === 'sent') {
-    if (command.stage !== 'sending') return { ok: false };
+    // A watch types nothing, so it needs no go-ahead to send: from claimed straight to following the reply.
+    if (command.stage !== 'sending' && !(result.watch && command.stage === 'claimed')) return { ok: false };
+    if (result.watch) command.watch = true;
     command.stage = 'sent'; command.sentAt = now;
     command.conversationId = result.conversationId ?? command.conversationId;
     changed();
@@ -382,6 +437,13 @@ export async function completeGeminiCommand(body: unknown, now = Date.now()): Pr
     const error = result.error ?? 'failed';
     if (result.detail) logWarn(`gemini: ${command.kind} ${command.id.slice(0, 8)} ${error}: ${result.detail}`);
     const wasSent = command.stage === 'sent';
+    // Gemini started writing in that tab after it took the send: nothing was typed, so it waits for a
+    // free page again (the chat's own tab once Gemini is done) instead of failing "busy".
+    if (command.kind === 'send' && command.stage === 'claimed' && error === 'busy') {
+      Object.assign(command, { stage: 'queued', preferTab: command.tab ?? undefined, tab: null, updatedAt: now });
+      changed();
+      return { ok: true };
+    }
     finish(command, 'failed', wasSent ? `sent; ${error}` : error);
     // The saved list said the model was there: read it again, so the picker shows what Gemini now says.
     if (command.kind === 'send' && error === 'mode-unavailable') requestGeminiModes({ openPage: false });
@@ -389,6 +451,14 @@ export async function completeGeminiCommand(body: unknown, now = Date.now()): Pr
     if (command.kind === 'send' && wasSent && conversationId) {
       command.conversationId = conversationId;
       await recordTurn(command, conversationId, result.turnId ?? null, null, error);
+      // A reply stuck with nothing written (Gemini could not reach an app, live 2026-11-28) stays
+      // stuck until its tab reloads: the app reloads it and asks Gemini to continue, a few times.
+      const recoveries = command.recoveries ?? 0;
+      if (error === 'stalled' && recoveries < MAX_RECOVERIES) {
+        newCommand('send', { prompt: 'continue', conversationId, modeId: command.modeId, thinkingLevel: command.thinkingLevel,
+          connector: command.connector, recoveryOf: command.id, recoveries: recoveries + 1, reload: true, ...(command.tab !== null ? { preferTab: command.tab } : {}) }, now);
+        logInfo(`gemini: send ${command.id.slice(0, 8)} got stuck; reloading its tab and continuing (${recoveries + 1} of ${MAX_RECOVERIES})`);
+      }
     }
     changed();
     return { ok: true };
@@ -593,6 +663,8 @@ let reach: { urlHash: string; ok: boolean; at: number } | null = null;
 let probing = false;
 export const REACH_OK_MS = 5 * 60_000;
 export const REACH_RETRY_MS = 30_000;
+/** How long after an address change a send waits for the tunnel to answer from outside. */
+export const TUNNEL_WAIT_MS = 5 * 60_000;
 
 /** Asks the address from outside once it was given to Gemini: again every REACH_OK_MS, or REACH_RETRY_MS after a failure. */
 function checkReach(url: string, urlHash: string, now: number): void {
@@ -648,6 +720,22 @@ export function followGeminiPluginsAddress(url: string | null, now = Date.now())
   const urlHash = geminiUrlFingerprint(url);
   if (urlHash === settings.givenPluginsUrlHash) return false;
   return autoAdd('plugins', url, urlHash, now);
+}
+
+/** Whether an app re-add in Gemini runs or is still due (with tries left) for a changed address. */
+function readdPending(now = Date.now()): boolean {
+  if (commands.some(c => c.kind === 'fill-app' && !settled(c))) return true;
+  // A new quick tunnel can take a while to answer from outside: Gemini then cannot reach the apps and
+  // its reply sticks (live 2026-11-28). Wait while the check says so, at most TUNNEL_WAIT_MS after a change.
+  if (address && now - address.since < TUNNEL_WAIT_MS && reach?.urlHash === address.urlHash && !reach.ok) return true;
+  const due = (app: GeminiApp, url: string | null, given: string | null): boolean => {
+    if (!url || !settings.givenUrlHash || !HTTPS_URL.safeParse(url).success) return false;
+    const urlHash = geminiUrlFingerprint(url);
+    if (urlHash === given) return false;
+    const last = autoFills[app];
+    return last?.urlHash !== urlHash || last.tries < AUTO_FILL_TRIES;
+  };
+  return due('core', followedUrl, settings.givenUrlHash) || due('plugins', followedPluginsUrl, settings.givenPluginsUrlHash);
 }
 
 /** Queues the automatic add of one connector for this address: never while any fill is pending, AUTO_FILL_TRIES per address. */
@@ -730,6 +818,10 @@ export function geminiNamedTunnelHost(): string | null { return settings.namedTu
  */
 export function geminiPagesToOpen(now = Date.now()): string[] {
   const live = livePages(now);
+  // A reply to follow whose chat no page shows (its tab was closed): its chat opens in a tab of its own.
+  const lost = commands.find(c => c.stage === 'queued' && c.kind === 'send' && c.watch && c.conversationId &&
+    !live.some(([, p]) => p.conversationId === c.conversationId));
+  if (lost) return [`${PROVIDERS.gemini.origin}/app/${lost.conversationId}`];
   if (live.length) {
     const taken = busyTabs();
     const signedIn = live.filter(([, p]) => p.signIn === 'signed-in');
@@ -754,6 +846,7 @@ export function geminiStatus(now = Date.now()): GeminiStatus {
     modeId: c.modeId, promptPreview: c.prompt ? c.prompt.slice(0, 120) : null, answerChars: c.answerChars, outcome: c.outcome,
     ...(c.approval && !settled(c) ? { approval: c.approval } : {}),
     ...(c.thoughts?.length && !settled(c) ? { thinking: [...c.thoughts] } : {}),
+    ...(c.recoveryOf ? { recoveryOf: c.recoveryOf } : {}),
     ...(c.app === 'plugins' ? { app: 'plugins' as const } : {}),
   });
   return {

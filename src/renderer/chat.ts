@@ -10071,6 +10071,9 @@ async function geminiSendsChanged(commands: GeminiCommandSummary[]): Promise<voi
     if (send) { send.approval = command.approval; send.thinking = command.thinking; }
     if (!send || !['completed', 'failed', 'cancelled', 'unknown'].includes(command.stage)) continue;
     geminiSends.delete(command.id);
+    // A stuck reply the app continues by itself: the message stays shown, under the new send.
+    const recovery = commands.find(next => next.recoveryOf === command.id && !['completed', 'failed', 'cancelled', 'unknown'].includes(next.stage));
+    if (recovery) { geminiSends.set(recovery.id, { ...send, approval: recovery.approval, thinking: recovery.thinking }); continue; }
     if (command.stage !== 'completed') toast(geminiErrorText(command.error));
     // A message Gemini never got goes back into the composer, unless something new was typed there.
     const input = $<HTMLTextAreaElement>('chatInput');

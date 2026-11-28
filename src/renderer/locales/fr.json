@@ -1,4 +1,10 @@
 {
+  "Gemini Core": "Gemini Core",
+  "Gemini Plugins": "Plugins Gemini",
+  "Signed out": "Déconnecté du compte",
+  "Not added": "Non ajouté",
+  "Not reachable": "Injoignable",
+  "Re-adding": "Réajout en cours",
   "Save here and replace any existing file?": "Enregistrer ici et remplacer tout fichier existant ?",
   "Replace this CSV file?": "Remplacer ce fichier CSV ?",
   "Replace file": "Remplacer le fichier",
@@ -4267,6 +4273,7 @@
   "The message was withdrawn before it was sent.": "Le message a été retiré avant d’être envoyé.",
   "Gemini was still answering in that chat.": "Gemini répondait encore dans ce chat.",
   "Gemini showed no progress for 30 minutes.": "Gemini n’a montré aucune progression pendant 30 minutes.",
+  "Gemini's reply got stuck several times in a row, so the app stopped retrying. Reload the Gemini tab and send your message again.": "La réponse de Gemini est restée bloquée plusieurs fois de suite, l’app a donc arrêté de réessayer. Rechargez l’onglet Gemini et renvoyez votre message.",
   "No signed-in, idle Gemini page took the message within 3 minutes.": "Aucune page Gemini connectée et libre n’a pris le message en 3 minutes.",
   "No Gemini page is connected. Open gemini.google.com, signed in, in your own browser with the Gem Web Code extension (Google does not allow signing in inside the app's built-in browser).": "Aucune page Gemini n’est connectée. Ouvrez gemini.google.com, connecté, dans votre propre navigateur avec l’extension Gem Web Code (Google n’autorise pas la connexion dans le navigateur intégré de l’app).",
   "The Gemini page stopped responding before sending.": "La page Gemini a cessé de répondre avant l’envoi.",

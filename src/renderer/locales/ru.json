@@ -1,4 +1,10 @@
 {
+  "Gemini Core": "Gemini Core",
+  "Gemini Plugins": "Плагины Gemini",
+  "Signed out": "Выполнен выход",
+  "Not added": "Не добавлено",
+  "Not reachable": "Недоступно",
+  "Re-adding": "Добавляется заново",
   "Save here and replace any existing file?": "Сохранить здесь с заменой существующего файла?",
   "Replace this CSV file?": "Заменить этот CSV-файл?",
   "Replace file": "Заменить файл",
@@ -4353,6 +4359,7 @@
   "The message was withdrawn before it was sent.": "Сообщение отозвано до отправки.",
   "Gemini was still answering in that chat.": "Gemini ещё отвечал в этом чате.",
   "Gemini showed no progress for 30 minutes.": "Gemini не показывал прогресса 30 минут.",
+  "Gemini's reply got stuck several times in a row, so the app stopped retrying. Reload the Gemini tab and send your message again.": "Ответ Gemini несколько раз подряд зависал, поэтому приложение перестало повторять попытки. Перезагрузите вкладку Gemini и отправьте сообщение ещё раз.",
   "No signed-in, idle Gemini page took the message within 3 minutes.": "Ни одна свободная страница Gemini с выполненным входом не приняла сообщение за 3 минуты.",
   "No Gemini page is connected. Open gemini.google.com, signed in, in your own browser with the Gem Web Code extension (Google does not allow signing in inside the app's built-in browser).": "Ни одна страница Gemini не подключена. Откройте gemini.google.com с выполненным входом в своём браузере с расширением Gem Web Code (Google не разрешает входить во встроенном браузере приложения).",
   "The Gemini page stopped responding before sending.": "Страница Gemini перестала отвечать до отправки.",

@@ -4637,7 +4637,8 @@ const HANDLERS = {
     const tab = geminiSender(sender);
     if (tab === null || !message.snapshot || typeof message.snapshot !== 'object') return { ok: false };
     const reply = await call('/gemini/state', { method: 'POST', body: JSON.stringify({ tab, snapshot: message.snapshot }) });
-    return reply.ok ? { ok: true, commands: Array.isArray(reply.data?.commands) ? reply.data.commands : [] } : { ok: false };
+    return reply.ok ? { ok: true, commands: Array.isArray(reply.data?.commands) ? reply.data.commands : [],
+      stop: Array.isArray(reply.data?.stop) ? reply.data.stop : [] } : { ok: false };
   },
   /**
    * One trusted "@" keystroke into the sender's own Gemini composer, so Gemini opens its connector

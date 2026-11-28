@@ -128,6 +128,8 @@ const STEP_LABELS: Record<TaskStep, () => string> = {
 };
 let appState: AppState | null = null;
 let geminiState: GeminiStatus | null = null;
+/** The latest Gemini status this window has, for the connection popover (null before the first). */
+export const geminiStatusNow = (): GeminiStatus | null => geminiState;
 /** The step the user opened by hand; null follows progress (the first unfinished step). */
 let pickedStep: SetupStep | null = null;
 

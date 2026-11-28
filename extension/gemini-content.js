@@ -19,26 +19,42 @@
   // After an extension reload the previous copy's runtime is gone; only a live copy blocks a second one.
   if (typeof window.__clfGeminiAlive === 'function' && window.__clfGeminiAlive()) return;
   window.__clfGeminiAlive = () => { try { return !!chrome.runtime?.id; } catch { return false; } };
+  // This copy, until the extension reloads or a newer copy is injected over it.
+  const instance = {};
+  window.__clfGeminiInstance = instance;
+  const current = () => window.__clfGeminiInstance === instance && window.__clfGeminiAlive();
   const dom = CLF_GEMINI_DOM;
   const REPORT_MS = 4000;
   const ANSWER_IDLE_MS = 30 * 60_000;
   const ANSWER_LIMIT_MS = 4 * 60 * 60_000;
+  // Tests shorten these through CLF_GEMINI_TIMINGS; the page itself cannot reach this isolated world.
+  const TIMINGS = { stallMs: 2 * 60_000, pressWaitMs: 60_000, connectMs: 20_000, connectExtraMs: 60_000, fillReloads: 2, ...globalThis.CLF_GEMINI_TIMINGS };
+  /** How long a reply may sit stuck (no Stop, nothing written, nothing to answer) before the app recovers it. */
+  const STALL_MS = TIMINGS.stallMs;
+  /** How long a pressed approval card may still show before it is left to the person. */
+  const PRESS_WAIT_MS = TIMINGS.pressWaitMs;
   const running = new Set();
+  const stopped = new Set();
   let reportTimer = null;
   let lastSent = '';
 
   const sleep = dom.sleep;
+  // The real state: gemini-awake.js makes the page itself believe it is always shown.
+  const shownState = () => Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState')?.get?.call(document) ?? document.visibilityState;
   const message = payload => new Promise(resolve => {
     try { chrome.runtime.sendMessage(payload, reply => { void chrome.runtime.lastError; resolve(reply || null); }); }
     catch { resolve(null); }
   });
 
   async function report(force = false) {
-    const snapshot = dom.snapshot();
+    // The commands this copy runs: the app takes back a sent one this page no longer runs.
+    const snapshot = { ...dom.snapshot(), running: [...running] };
     const key = JSON.stringify(snapshot);
     if (!force && key === lastSent && !running.size) return;
     lastSent = key;
     const reply = await message({ type: 'gemini_state', snapshot });
+    // Sends this tab still follows that the app gave to another page meanwhile (this tab went silent).
+    for (const id of Array.isArray(reply?.stop) ? reply.stop : []) if (running.has(id)) stopped.add(id);
     for (const command of Array.isArray(reply?.commands) ? reply.commands : []) void run(command);
   }
 
@@ -63,10 +79,16 @@
     // A long task (many tool calls, each a new turn) may take hours: only ANSWER_IDLE_MS without any
     // progress ends the wait, and ANSWER_LIMIT_MS in all.
     const started = Date.now();
-    let quietSince = 0, quietKey = '', askedKey = '', askedAt = 0, thought = '', progressKey = '', progressAt = started, toldAt = started;
-    const clicks = new WeakMap();
+    let stuckSince = 0, quietSince = 0, quietKey = '', askedKey = '', askedAt = 0, thought = '', progressKey = '', progressAt = started, toldAt = started;
+    // Cards already pressed, by turn and question: Gemini redraws a card's element, never its turn id.
+    const pressed = new Map();
     while (Date.now() - progressAt < ANSWER_IDLE_MS && Date.now() - started < ANSWER_LIMIT_MS) {
       await sleep(700);
+      // After an extension reload this copy can no longer report, and the new copy takes the send over
+      // (the app hands it back to watch): stop here, or both would press the same cards.
+      if (!current()) return { stage: 'failed', error: 'extension-reloaded' };
+      // A tab that went silent (frozen) and woke up after the app gave its send to another page.
+      if (stopped.delete(command.id)) return { stage: 'failed', error: 'taken-over' };
       const errors = dom.errors();
       const all = dom.turns();
       const last = all[all.length - 1];
@@ -77,22 +99,36 @@
       // Progress: a new turn, more answer, a new headline or card, or Gemini still generating.
       const key = `${all.length}|${last?.id}|${last?.answer.length}|${thinking}|${approval?.ask || ''}`;
       if (key !== progressKey || dom.generating()) { progressKey = key; progressAt = Date.now(); }
+      // Stuck: Gemini stopped generating with nothing written and nothing to answer (live 2026-11-28,
+      // after it could not reach an app). It never moves again; the app reloads the tab and continues.
+      // A card already answered with no text is stuck too once Gemini never adds its next turn.
+      // A hidden tab draws nothing (Gemini renders in animation frames), so only a shown one counts:
+      // it is brought to the front once instead, never "continued" on a reply Gemini may still write.
+      const stuck = !dom.generating() && last && all.length > before && !approval && (last.card || (!last.final && !last.answer));
+      if (!stuck) stuckSince = 0;
+      else if (shownState() !== 'visible') { if (stuckSince !== -1) { stuckSince = -1; void message({ type: 'gemini_focus' }); } }
+      else if (stuckSince <= 0) stuckSince = Date.now();
+      else if (Date.now() - stuckSince > STALL_MS) return { stage: 'failed', conversationId: dom.conversationId(), error: 'stalled' };
       // The app expires a send it has not heard of for a while: tell it the page is still working.
       if (progressAt - toldAt > 60_000) { toldAt = progressAt; void result(command, { stage: 'thinking' }); }
       if (approval) {
-        // Full access: Always allow, only on this app's own cards (Core or Plugins), at most 3 clicks 3 s
-        // apart; a card still waiting after that is left to the person, as without Full access.
-        const clicked = clicks.get(approval.card) || { n: 0, at: 0 };
-        const recent = Date.now() - clicked.at < 3000;
-        if (command.alwaysAllow && approval.always && ownApp(approval.app, command.alwaysAllow) && (clicked.n < 3 || recent)) {
-          if (!recent) { approval.always.click(); clicks.set(approval.card, { n: clicked.n + 1, at: Date.now() }); }
+        // Each press makes Gemini add a turn of its own ("Always allow"). Pressed again while Gemini was
+        // slow to draw it, the page ended on turns Gemini's server never got and stalled (live
+        // 2026-11-28), so a card is pressed once. Full access: Always allow on this app's own cards
+        // (Core or Plugins); one still waiting a minute later is left to the person, as without it.
+        const cardKey = `${last.id}|${approval.ask}`;
+        const pressedAt = pressed.get(cardKey);
+        if (command.alwaysAllow && approval.always && ownApp(approval.app, command.alwaysAllow) && (!pressedAt || Date.now() - pressedAt < PRESS_WAIT_MS)) {
+          if (!pressedAt) { approval.always.click(); pressed.set(cardKey, Date.now()); }
+        } else if (pressedAt && Date.now() - pressedAt < PRESS_WAIT_MS) {
+          // A choice from the app was pressed: give Gemini time to take it.
         } else if (askedKey !== `${approval.app}|${approval.ask}` || Date.now() - askedAt > 1500) {
           // Otherwise the person answers it, in Gemini or in the app: the app shows the card, and its
           // reply to this report (repeated while the card waits) carries a choice made there.
           askedKey = `${approval.app}|${approval.ask}`; askedAt = Date.now();
           const reply = await result(command, { stage: 'approval', approval: `${approval.app}: ${approval.ask}`.slice(0, 300) });
           const button = reply?.choice === 'once' ? approval.once : reply?.choice === 'deny' ? approval.deny : null;
-          if (button) button.click();
+          if (button && !pressed.has(cardKey)) { button.click(); pressed.set(cardKey, Date.now()); }
         }
         quietSince = 0; quietKey = '';
         continue;
@@ -100,7 +136,9 @@
       if (askedKey) { askedKey = ''; await result(command, { stage: 'approval', approval: '' }); }
       // In a covered tab Gemini can keep its busy marker on a finished answer (live 2026-11-25: Stop
       // gone, the text drawn, still busy), so an answer with text counts too, once it held still longer.
-      const settled = !dom.generating() && last && all.length > before && (last.final || last.answer);
+      // A turn holding an answered card is not the answer, even with text before the card: pressing it
+      // makes Gemini add the next turn ("Always allow"), which carries the rest.
+      const settled = !dom.generating() && last && all.length > before && !last.card && (last.final || last.answer);
       const settledKey = settled ? `${last.id}|${last.answer.length}|${last.final}` : '';
       if (settled) {
         // Gemini can flip Stop off a moment before the last tokens render; require a short quiet period.
@@ -133,6 +171,19 @@
     }
     // A page that just loaded draws its composer a moment later.
     if (!(await dom.waitFor(dom.composer, 15000))) return result(command, { stage: 'failed', error: 'composer-unavailable' });
+    // A send continuing a stuck reply reloads the tab once first: Gemini's page stays stuck until then.
+    if (command.reload && sessionStorage.getItem('clf-reloaded') !== command.id) {
+      sessionStorage.setItem('clf-reloaded', command.id);
+      await result(command, { stage: 'navigating' });
+      location.reload();
+      return;
+    }
+    // Watch only, typing nothing: a send already sent whose page lost it (the tab or the extension
+    // reloaded; the app hands it back), or a recovery finding Gemini writing again after the reload.
+    if (command.watch || (command.reload && dom.generating())) {
+      await result(command, { stage: 'sent', conversationId: dom.conversationId(), watch: true });
+      return result(command, await waitForAnswer(command, dom.turns().length - 1));
+    }
     if (dom.generating()) return result(command, { stage: 'failed', error: 'busy' });
     // Gemini takes no new message while its last answer waits on a tool approval card (live 2026-11-28:
     // "continue" never reached Gemini and the send waited out its time). That turn is resumed first,
@@ -188,6 +239,8 @@
     'connect-failed': "Gemini did not finish connecting the app. Check the open Gemini tab, or add the app by hand: click Custom, paste the address, then Next and Connect.",
     'verify-failed': "After adding, Gemini's custom apps did not show exactly one app with this name and address. Check the list in Gemini (delete any extra copy), then press the button again.",
   };
+  /** Setup errors a reloaded Gemini page may get past; the others (signed out, wrong language, bad address) would not. */
+  const RELOAD_RETRIED = new Set(['custom-apps-layout-unknown', 'delete-failed', 'connect-failed', 'verify-failed']);
 
   /**
    * Add the app in Gemini with this address. Outcomes: 'current' (Gemini already has this address;
@@ -197,7 +250,22 @@
    */
   async function fillApp(command) {
     const panel = globalThis.CLF_SETUP_PANEL;
-    const failed = (error, extra = {}) => { panel?.fail(FILL_ERRORS[error] || error); return result(command, { stage: 'failed', error, ...extra }); };
+    // Tries on a fresh page so far, kept across the reloads (the app hands the command back to this tab).
+    const [triedId, triedCount] = (sessionStorage.getItem('clf-fill-try') || '').split('|');
+    const reloads = triedId === command.id ? Number(triedCount) || 0 : 0;
+    const failed = async (error, extra = {}) => {
+      // A slow or half-drawn Gemini page often works after a reload: anything added meanwhile is found
+      // on the fresh list (kept, or deleted as a duplicate), so trying again never adds a second copy.
+      if (RELOAD_RETRIED.has(error) && reloads < TIMINGS.fillReloads) {
+        sessionStorage.setItem('clf-fill-try', `${command.id}|${reloads + 1}`);
+        panel?.step(`Gemini did not finish; loading the page again (try ${reloads + 2} of ${TIMINGS.fillReloads + 1})`);
+        await result(command, { stage: 'navigating' });
+        location.assign('/customize/connectors');
+        return;
+      }
+      panel?.fail(FILL_ERRORS[error] || error);
+      return result(command, { stage: 'failed', error, ...extra });
+    };
     await message({ type: 'gemini_focus' });
     if (dom.signInState() === 'signed-out') return failed('signed-out', { signedOut: true });
     if (dom.localized()) return failed('page-not-english');
@@ -208,6 +276,7 @@
       return result(command, { stage: 'navigating' });
     }
     panel?.start('Opening custom apps');
+    if (reloads) panel?.step(`Trying again on a fresh page (try ${reloads + 1} of ${TIMINGS.fillReloads + 1})`);
     if (!(await dom.waitFor(dom.visibleCreate))) return failed('custom-apps-layout-unknown');
     const name = command.connector || CORE;
     // Gemini names an app from the server's own name (chat-on-steroids-core → "Chat On Steroids Core"),
@@ -262,16 +331,28 @@
     panel?.step('Connect');
     step.connect.click();
     const gone = dialog => !dialog.isConnected || dialog.getClientRects().length === 0;
-    if (!(await dom.waitFor(() => gone(step.dialog) || !step.checkbox.isConnected ? true : null, 20000))) return failed('connect-failed');
+    const enabled = button => !button.disabled && button.getAttribute('aria-disabled') !== 'true';
+    /**
+     * Gemini reaches the app through the tunnel before it closes a dialog, which can take a while. One
+     * still open after connectMs gets a minute more; a Connect enabled again by then (Gemini gave up on
+     * its own try) is pressed once more in place, before the page is reloaded.
+     */
+    const closes = async (dialog, connect, again) => {
+      const closed = () => gone(dialog) || !connect.isConnected ? true : null;
+      if (await dom.waitFor(closed, TIMINGS.connectMs)) return true;
+      panel?.step('Gemini is slow to connect; waiting up to a minute more');
+      if (again && enabled(connect)) { again(); connect.click(); }
+      return !!(await dom.waitFor(closed, TIMINGS.connectExtraMs));
+    };
+    if (!(await closes(step.dialog, step.connect, () => { if (!step.checkbox.checked) step.checkbox.click(); }))) return failed('connect-failed');
     // Gemini then often asks to save the app, with a second Connect (seen live 2026-11-24); without
     // that click nothing is added. It is enabled once the app's actions loaded.
     const save = await dom.waitFor(dom.saveStep, 3000);
     if (save) {
       panel?.step('Saving the app');
-      const ready = () => !save.connect.disabled && save.connect.getAttribute('aria-disabled') !== 'true';
-      if (!(await dom.waitFor(() => ready() ? true : null, 15000))) return failed('connect-failed');
+      if (!(await dom.waitFor(() => enabled(save.connect) ? true : null, TIMINGS.connectMs + TIMINGS.connectExtraMs))) return failed('connect-failed');
       save.connect.click();
-      if (!(await dom.waitFor(() => gone(save.dialog) || !save.connect.isConnected ? true : null, 20000))) return failed('connect-failed');
+      if (!(await closes(save.dialog, save.connect, () => {}))) return failed('connect-failed');
     }
     // Verified on the list: exactly one app with this name, and it has the new address.
     panel?.step('Checking the app in Gemini');
@@ -288,6 +369,8 @@
   async function run(command) {
     if (!command || typeof command.id !== 'string' || running.has(command.id)) return;
     running.add(command.id);
+    // A stop meant for an earlier run of this command (handed back to this tab since) is spent.
+    stopped.delete(command.id);
     try {
       if (command.kind === 'inspect-modes') {
         const found = await dom.inspectModes();

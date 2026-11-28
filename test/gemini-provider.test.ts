@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, initConfigPath, saveConfig } from '../src/main/config.js';
 import { flushDurable, initDurableStore, readDurable, resetDurableForTests, writeDurableSoon } from '../src/main/durable.js';
 import {
-  AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, observeGeminiPage,
+  AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, LOST_SEND_GRACE_MS, TAB_GONE_MS, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, observeGeminiPage,
   queueGeminiFill, queueGeminiSend, requestGeminiModes, resetGeminiForTests, restoreGemini, saveGeminiSettings, sweep,
 } from '../src/main/gemini.js';
 import { geminiUrlFingerprint } from '../src/shared/gemini.js';
@@ -426,6 +426,26 @@ describe('Gemini provider', () => {
     expect(saveGeminiSettings({ namedTunnelHost: 'Gemini.Example.com' })).toEqual({ ok: true });
     expect(geminiStatus().settings.namedTunnelHost).toBe('gemini.example.com');
   });
+
+  it('keeps an app add its page still runs past the claim limit, and hands it back after each reload to try again', async () => {
+    const url = `https://gemini.example.com/mcp/core/${'d'.repeat(43)}`;
+    const { id } = queueGeminiFill(url) as { id: string };
+    const t0 = Date.now();
+    const apps = page({ url: 'https://gemini.google.com/customize/connectors', composerReady: false });
+    expect(observeGeminiPage({ tab: 1, snapshot: apps }, t0).commands.map(c => c.id)).toEqual([id]);
+    // Gemini is slow to connect: the page keeps listing the add as running, so it never "did not respond".
+    for (let t = t0; t <= t0 + 5 * 60_000; t += 30_000) observeGeminiPage({ tab: 1, snapshot: { ...apps, running: [id] } }, t);
+    expect(sweep(t0 + 5 * 60_000 + 1000)).toBe(false);
+    // The opening navigation and two reloads to try again: each hands the add back to the same tab.
+    for (let n = 0; n < 3; n += 1) {
+      expect(await completeGeminiCommand({ id, tab: 1, stage: 'navigating' }, t0 + 6 * 60_000)).toEqual({ ok: true });
+      expect(observeGeminiPage({ tab: 1, snapshot: apps }, t0 + 6 * 60_000).commands.map(c => c.id)).toEqual([id]);
+    }
+    expect(geminiStatus().commands.find(c => c.id === id)?.stage).toBe('claimed');
+    // A page that went silent still expires.
+    sweep(t0 + 6 * 60_000 + 3 * 60_000);
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'failed', error: 'page-did-not-respond' });
+  });
 });
 
 describe('Gemini models read by themselves', () => {
@@ -503,7 +523,7 @@ describe('Gemini models read by themselves', () => {
     expect(geminiStatus().modesFailure).toBeNull();
   });
 
-  it('opens a Gemini page for Settings → Refresh, but not for the composer\'s Reload', () => {
+  it('opens a Gemini page for Settings â†’ Refresh, but not for the composer\'s Reload', () => {
     const { id } = requestGeminiModes({ openPage: false });
     expect(geminiPagesToOpen()).toEqual([]);
     expect(requestGeminiModes().id).toBe(id);
@@ -633,6 +653,53 @@ describe('Gemini app added again when the tunnel address changes', () => {
     expect(fills().at(-1)).toMatchObject({ stage: 'queued', app: 'plugins' });
   });
 
+  it('continues a stuck reply by itself: reloads the tab and sends "continue", at most twice in a row', async () => {
+    const queued = queueGeminiSend({ prompt: 'build it' });
+    let id = (queued as { id: string }).id;
+    const ids = [id];
+    for (let round = 0; round < 3; round++) {
+      const [handed] = observeGeminiPage({ tab: 1, snapshot: page() }).commands;
+      expect(handed).toMatchObject({ id, ...(round ? { prompt: 'continue', reload: true, conversationId: '0819834086544111' } : {}) });
+      await completeGeminiCommand({ id, tab: 1, stage: 'sending' });
+      await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: '0819834086544111' });
+      expect(await completeGeminiCommand({ id, tab: 1, stage: 'failed', error: 'stalled', conversationId: '0819834086544111' })).toEqual({ ok: true });
+      const next = geminiStatus().commands.find(c => c.recoveryOf === id);
+      if (round < 2) { expect(next).toMatchObject({ stage: 'queued' }); id = next!.id; ids.push(id); }
+      else expect(next).toBeUndefined();
+    }
+    expect(ids).toHaveLength(3);
+  });
+
+  it('holds a send while the new tunnel address does not answer from outside yet', () => {
+    expect(saveGeminiSettings({ givenUrlHash: geminiUrlFingerprint(address('one')) })).toEqual({ ok: true });
+    configureGemini({ changed: () => undefined, probeAddress: () => false });
+    followGeminiAddress(address('one'));
+    return new Promise<void>(done => setTimeout(() => {
+      const queued = queueGeminiSend({ prompt: 'hi' });
+      expect(queued.ok).toBe(true);
+      expect(observeGeminiPage({ tab: 1, snapshot: page() }).commands.filter(c => c.kind === 'send')).toEqual([]);
+      done();
+    }, 0));
+  });
+
+  it('holds a send while an app is re-added at a new address, then hands it over', async () => {
+    const plugins = `https://two.trycloudflare.com/mcp/plugins/${'b'.repeat(43)}`;
+    expect(saveGeminiSettings({ givenUrlHash: geminiUrlFingerprint(address('one')) })).toEqual({ ok: true });
+    // The address changed but the follower has not queued the add yet: the send already waits.
+    followGeminiAddress(address('one'));
+    followGeminiPluginsAddress(null);
+    const queued = queueGeminiSend({ prompt: 'continue' });
+    expect(queued.ok).toBe(true);
+    const id = (queued as { id: string }).id;
+    expect(followGeminiPluginsAddress(plugins)).toBe(true);
+    const chat = () => observeGeminiPage({ tab: 1, snapshot: page() }).commands.filter(c => c.kind === 'send');
+    const fill = fills().at(-1)!;
+    observeGeminiPage({ tab: 2, snapshot: page({ url: 'https://gemini.google.com/customize/connectors', composerReady: false }) });
+    expect(chat()).toEqual([]);
+    expect(await completeGeminiCommand({ id: fill.id, tab: 2, stage: 'completed', outcome: 'connected', verified: true })).toEqual({ ok: true });
+    expect(chat()).toEqual([expect.objectContaining({ id })]);
+  });
+
   it('waits for a fill the person started, and does nothing before the app was ever added', () => {
     expect(saveGeminiSettings({ httpsTunnel: true, givenUrlHash: geminiUrlFingerprint(address('old-name')) })).toEqual({ ok: true });
     queueGeminiFill(address('by-hand'));
@@ -643,5 +710,92 @@ describe('Gemini app added again when the tunnel address changes', () => {
     expect(saveGeminiSettings({ httpsTunnel: true, givenUrlHash: null })).toEqual({ ok: true });
     expect(followGeminiAddress(address('new-name'))).toBe(false);
     expect(fills()).toEqual([]);
+  });
+});
+
+describe('Gemini sends that lose their page or meet a busy chat', () => {
+  const CHAT = '0819834086544111';
+  const sends = (tab: number, fields: Record<string, unknown> = {}, now?: number) =>
+    observeGeminiPage({ tab, snapshot: page({ conversationId: CHAT, ...fields }) }, now).commands.filter(c => c.kind === 'send');
+  beforeEach(async () => {
+    writeDurableSoon('gemini', { catalog: { modes: MODES, thinkingLevels: [], observedAt: Date.now() } });
+    await flushDurable();
+    await restoreGemini();
+  });
+
+  it('hands a sent reply back to follow once its page no longer runs it, never to send it again', async () => {
+    const { id } = queueGeminiSend({ prompt: 'build it', conversation: CHAT }) as { id: string };
+    const start = Date.now();
+    expect(sends(1, { running: [] }, start)).toEqual([expect.objectContaining({ id })]);
+    await completeGeminiCommand({ id, tab: 1, stage: 'sending' }, start);
+    await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: CHAT }, start);
+    // Still listed, or within the grace after "sent": it stays with the page.
+    expect(sends(1, { running: [id] }, start + LOST_SEND_GRACE_MS + 1)).toEqual([]);
+    expect(sends(1, { running: [] }, start + 1000)).toEqual([]);
+    // A page from before 2.3.4 lists nothing: nothing is taken back.
+    expect(sends(1, {}, start + LOST_SEND_GRACE_MS + 1)).toEqual([]);
+    // The page reloaded (or the extension did): the send goes back to that tab, only to follow the reply.
+    sends(2, { running: [] }, start + LOST_SEND_GRACE_MS + 2);
+    expect(sends(1, { running: [] }, start + LOST_SEND_GRACE_MS + 3)).toEqual([expect.objectContaining({ id, watch: true, prompt: 'build it' })]);
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'claimed' });
+    // Following needs no go-ahead to send: from claimed straight to sent, then the answer.
+    expect(await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: CHAT, watch: true })).toEqual({ ok: true });
+    expect(await completeGeminiCommand({ id, tab: 1, stage: 'completed', conversationId: CHAT, answer: 'Built.' })).toEqual({ ok: true });
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'completed', answerChars: 6 });
+  });
+
+  it('follows a reply whose tab was closed mid-answer in a page opened on that chat, never moving another tab, and stops the old tab if it wakes', async () => {
+    const { id } = queueGeminiSend({ prompt: 'build it', conversation: CHAT }) as { id: string };
+    const start = Date.now();
+    expect(sends(1, { running: [] }, start)).toEqual([expect.objectContaining({ id })]);
+    await completeGeminiCommand({ id, tab: 1, stage: 'sending' }, start);
+    await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: CHAT }, start);
+    // Tab 1 is closed; the person's own chat in tab 2 keeps reporting.
+    const other = () => observeGeminiPage({ tab: 2, snapshot: page({ conversationId: 'aaaaaaaaaaaaaaaa' }) }, start + TAB_GONE_MS + 1000).commands;
+    other();
+    sweep(start + TAB_GONE_MS - 1000);
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'sent' });
+    sweep(start + TAB_GONE_MS + 1000);
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'queued' });
+    // The person's tab is never moved for it: the chat opens in a tab of its own.
+    expect(other()).toEqual([]);
+    expect(geminiPagesToOpen(start + TAB_GONE_MS + 1000)).toEqual([`https://gemini.google.com/app/${CHAT}`]);
+    expect(sends(3, { running: [], generating: true }, start + TAB_GONE_MS + 2000)).toEqual([expect.objectContaining({ id, watch: true })]);
+    expect(geminiPagesToOpen(start + TAB_GONE_MS + 2000)).toEqual([]);
+    // Tab 1 was only frozen and wakes up still following: it is told to stop, so cards are not pressed twice.
+    expect(observeGeminiPage({ tab: 1, snapshot: page({ conversationId: CHAT, running: [id] }) }, start + TAB_GONE_MS + 3000)).toMatchObject({ stop: [id] });
+    expect(observeGeminiPage({ tab: 3, snapshot: page({ conversationId: CHAT, running: [id] }) }, start + TAB_GONE_MS + 3000).stop).toBeUndefined();
+  });
+
+  it('never lets a send skip the go-ahead: "sent" from claimed is taken only to follow a reply', async () => {
+    const { id } = queueGeminiSend({ prompt: 'hi', conversation: CHAT }) as { id: string };
+    sends(1);
+    expect(await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: CHAT })).toEqual({ ok: false });
+  });
+
+  it('waits while Gemini still writes in that chat, and takes a "busy" page back as waiting, not failed', async () => {
+    const { id } = queueGeminiSend({ prompt: 'and then?', conversation: CHAT }) as { id: string };
+    const start = Date.now();
+    // The chat's tab is writing: no page takes it, and it does not expire meanwhile.
+    expect(sends(1, { generating: true }, start)).toEqual([]);
+    expect(sends(1, { generating: true }, start + 10 * 60_000)).toEqual([]);
+    sweep(start + 10 * 60_000);
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'queued' });
+    // Handed as Gemini went quiet, then the page found it writing again: back in the queue for that tab.
+    expect(sends(1, {}, start + 10 * 60_000)).toEqual([expect.objectContaining({ id })]);
+    expect(await completeGeminiCommand({ id, tab: 1, stage: 'failed', error: 'busy' })).toEqual({ ok: true });
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'queued', error: null });
+    expect(sends(2, {})).toEqual([]);
+    expect(sends(1, {})).toEqual([expect.objectContaining({ id })]);
+  });
+
+  it('continues a stuck reply in its own tab when another tab shows the same chat', async () => {
+    const { id } = queueGeminiSend({ prompt: 'build it', conversation: CHAT }) as { id: string };
+    expect(sends(1)).toEqual([expect.objectContaining({ id })]);
+    await completeGeminiCommand({ id, tab: 1, stage: 'sending' });
+    await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: CHAT });
+    await completeGeminiCommand({ id, tab: 1, stage: 'failed', error: 'stalled', conversationId: CHAT });
+    expect(sends(2)).toEqual([]);
+    expect(sends(1)).toEqual([expect.objectContaining({ prompt: 'continue', reload: true })]);
   });
 });

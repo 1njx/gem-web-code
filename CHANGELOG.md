@@ -9,6 +9,46 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.4] — Gemini sends no longer stall
+
+### Fixed
+
+- **An approval card is pressed once.** Each press makes Gemini add a turn of its own ("Always
+  allow"). Full access pressed again when Gemini was slow to draw it, which left the tab on turns
+  Gemini's server never got, stuck for good. A pressed card still showing a minute later is left to
+  you.
+- **A pressed card is no longer taken as the answer.** A turn holding an answered card and no text
+  ended the send with an empty answer before Gemini added its next turn. The send now waits for
+  that turn.
+- **Stuck replies recover by themselves.** A reply that sits for 2 minutes with no Stop button,
+  nothing written and nothing to answer is continued: the app reloads that same tab and sends
+  "continue", at most twice in a row, and your message stays shown meanwhile. If Gemini is writing
+  again after the reload, the app follows that reply instead. A hidden tab, which draws nothing, is
+  brought to the front instead of being called stuck.
+- **Sends wait for Gemini's apps.** After a restart, a message waits while Core or Plugins is
+  re-added at the new tunnel address, and while the new tunnel does not answer from outside yet
+  (up to 5 minutes). One sent meanwhile reached Gemini mid-re-add and its reply never came.
+- **A send no longer gets lost when its page reloads.** When the tab or the extension reloads after
+  a message was sent, the app hands the send back to follow the reply (it is never sent twice). The
+  old copy of the page script stops, so cards are not pressed twice.
+- **A message for a chat Gemini is still writing in waits.** It no longer fails after 3 minutes
+  with "no-ready-gemini-page", or with "busy" when Gemini started writing just as it was handed over.
+- **A reply whose tab was closed is followed in a new tab.** A send whose Gemini tab went silent
+  for 2 minutes (closed mid-answer, or frozen by the browser) sat unseen for 35 minutes. Its chat now
+  opens in a tab of its own, which follows the reply and answers its cards; another tab, such as a
+  chat you are using, is never moved for it. If the old tab wakes up, it stops following.
+- **Adding an app in Gemini tries harder.** When Gemini is slow to connect the app, setup waits a
+  minute more, presses Connect once more if Gemini gave up on its own try, and then reloads the
+  custom apps page and tries again (3 tries in all) before it shows "Gemini did not finish
+  connecting the app". A slow or half-drawn page, a failed delete and a failed check get the same
+  reloads; an app added meanwhile is found and kept, never added twice. An add that takes minutes no
+  longer fails as "page-did-not-respond" while its page still works.
+
+### Added
+
+- **Gemini in the connection popover.** Rows for the Gemini page, Gemini Core and Gemini Plugins
+  show whether each is connected, reached, being re-added or unreachable.
+
 ## [2.3.3] — Long Gemini tasks no longer time out, and a waiting approval no longer swallows your message
 
 ### Fixed

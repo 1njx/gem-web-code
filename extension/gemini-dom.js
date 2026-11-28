@@ -515,6 +515,8 @@ var CLF_GEMINI_DOM = (() => {
           answer: markdown(shown),
           answerHtml: clean ? clean.innerHTML : '',
           approval: pendingApproval(answer),
+          // A tool approval card in the answer, waiting or already answered (then Gemini adds the next turn).
+          card: !!answer?.querySelector('remy-confirmation-card-v2'),
           // While Gemini works it shows a changing headline of its thinking here (live 2026-11-27:
           // "Calculating prime numbers …", then "Evaluating …"); it is empty once the answer is done.
           thinking: answer ? text(answer.querySelector('thinking-overlay .animated-thinking-content') || answer.querySelector('thinking-overlay')).slice(0, 300) : '',

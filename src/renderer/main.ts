@@ -39,7 +39,7 @@ import { playSoundCue } from './sound-cues.js';
 import { inQuietHours } from '../shared/phone-push.js';
 import { collectSettings, initSettingsSearch, searchSettings } from './settings-search.js';
 import { resolveSettingsTab } from './settings-tabs.js';
-import { initGemini, paintGeminiConnector } from './gemini.js';
+import { geminiStatusNow, initGemini, paintGeminiConnector } from './gemini.js';
 import { mountSetupAuto } from './setup-auto.js';
 import { GEMINI_ERRORS } from '../shared/gemini.js';
 import { matchesWords } from './palette.js';
@@ -2516,6 +2516,7 @@ function paintClock(): void {
   browserRow.dataset.tone = bridge.present ? 'ok' : bridge.paired ? 'wait' : 'bad';
   ui(connectorRow, 'title', () => core?.lastRequestAt ? t("Reached {0}", [ago(core.lastRequestAt)]) : $('connectionPopoverConnector').textContent ?? '');
   ui(browserRow, 'title', () => bridge.lastSeenAt ? t("Seen {0}", [ago(bridge.lastSeenAt)]) : $('connectionPopoverBrowser').textContent ?? '');
+  paintGeminiRows(status.surfaces);
   ui($('connectionPopoverTitle'), 'title', () => disconnecting ? t('Closing connection…') : status.handshakeAt !== null ? t("verified {0}", [ago(status.handshakeAt)]) : t("no handshake yet"));
 
   const triggerText = status.handshakeAt !== null && running
@@ -2523,6 +2524,36 @@ function paintClock(): void {
     : t(statusText(status));
   ui($('sidebarConnection'), 'aria-label', () => triggerText);
   ui($('sidebarConnection'), 'title', () => triggerText);
+}
+
+/**
+ * Gemini's rows in the connection popover: a Gemini page reporting to the extension, then each of
+ * this app's custom apps there. "Reached" means Gemini called it at this address.
+ */
+function paintGeminiRows(surfaces: AppState['status']['surfaces']): void {
+  const gemini = geminiStatusNow();
+  const set = (id: string, tone: 'ok' | 'wait' | 'bad' | 'off', text: () => string): void => {
+    const label = $(id);
+    ui(label, 'textContent', text);
+    label.parentElement!.dataset.tone = tone;
+    ui(label.parentElement!, 'title', text);
+  };
+  const page = !gemini || !gemini.pages ? ['bad', () => t('Not connected')] as const
+    : gemini.signIn === 'signed-in' ? ['ok', () => t('Connected')] as const : ['wait', () => t('Signed out')] as const;
+  set('connectionPopoverGemini', page[0], page[1]);
+  const app = (given: string | null | undefined, filling: boolean, reached: boolean, reachable: boolean): [ 'ok' | 'wait' | 'bad' | 'off', () => string] =>
+    filling ? ['wait', () => t('Re-adding')]
+      : !given ? ['off', () => t('Not added')]
+        : !reachable ? ['bad', () => t('Not reachable')]
+          : reached ? ['ok', () => t('Reached')] : ['wait', () => t('waiting')];
+  const settings = gemini?.settings;
+  const sameAddress = !!gemini?.address && gemini.address.urlHash === settings?.givenUrlHash;
+  const reachable = !gemini?.reach || gemini.reach.ok;
+  const fill = (id: string | undefined) => !!id && !!gemini?.commands.some(c => c.id === id && !['completed', 'failed', 'cancelled', 'unknown'].includes(c.stage));
+  set('connectionPopoverGeminiCore', ...app(settings?.givenUrlHash, fill(gemini?.autoFill?.id), sameAddress && !!gemini?.toolsListedAt, reachable));
+  const pluginsSurface = surfaces.find(surface => surface.id === 'plugins');
+  set('connectionPopoverGeminiPlugins', ...app(settings?.givenPluginsUrlHash, fill(gemini?.pluginsAutoFill?.id),
+    !!pluginsSurface?.lastRequestAt && !!gemini?.connectorSeenAt, reachable));
 }
 
 window.setInterval(paintClock, 1000);

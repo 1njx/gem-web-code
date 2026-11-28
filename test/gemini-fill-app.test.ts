@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { JSDOM } from 'jsdom';
+import { JSDOM, VirtualConsole } from 'jsdom';
 import { afterEach, expect, it } from 'vitest';
 import { GEMINI_ERRORS } from '../src/shared/gemini.js';
 
@@ -19,11 +19,12 @@ interface App { name: string; url: string }
  * MCP URL and More options → Delete, and Create custom app → Next → Google's notice → Connect,
  * then (`saveStep`, seen live 2026-11-24) "Save your custom app" → Connect, enabled once its actions loaded.
  */
-async function addInGemini(apps: App[], { flakyMenus = 0, lateMs = 0, duplicateOnAdd = false, staleDetails = false, saveStep = false, addedName = 'Gem Web Code Core' } = {}) {
+async function addInGemini(apps: App[], { flakyMenus = 0, lateMs = 0, duplicateOnAdd = false, staleDetails = false, saveStep = false, addedName = 'Gem Web Code Core',
+  connectFails = 0, connectDelayMs = 0, timings = {} as Record<string, number> } = {}) {
   dom = new JSDOM(`<a aria-label="Google Account: Pat (pat@example.com)" href="#"></a>
     <button aria-label="Create custom app">Custom</button><section><h2>Custom apps</h2><div id="grid"></div></section>
     <div id="details"></div><div id="menus"></div><div id="dialogs"></div>`,
-  { url: 'https://gemini.google.com/customize/connectors', runScripts: 'outside-only', pretendToBeVisual: true });
+  { url: 'https://gemini.google.com/customize/connectors', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
   const { window } = dom;
   const doc = window.document;
   doc.documentElement.lang = 'en';
@@ -94,6 +95,10 @@ async function addInGemini(apps: App[], { flakyMenus = 0, lateMs = 0, duplicateO
         render();
       };
       const connect = button(dialogs.firstElementChild!, '<button disabled>Connect</button>', () => {
+        // A Gemini that could not reach the app the first `connectFails` presses: the dialog stays, Connect enabled.
+        if (connectFails > 0) { connectFails -= 1; pressed.push('connect did nothing'); return; }
+        // A slow Gemini: Connect stays greyed out while it reaches the app.
+        if (connectDelayMs) { connect.disabled = true; setTimeout(saveStep ? () => undefined : add, connectDelayMs); if (!saveStep) return; }
         if (!saveStep) { add(); return; }
         pressed.push('notice connect');
         dialogs.innerHTML = '<mat-dialog-container role="dialog"><h2>Save your custom app</h2><input type="text" value="Gem Web Code Core"></mat-dialog-container>';
@@ -110,12 +115,15 @@ async function addInGemini(apps: App[], { flakyMenus = 0, lateMs = 0, duplicateO
 
   const results: Array<Record<string, unknown>> = [];
   const sent: string[] = [];
-  let handed = false;
+  // The app hands the command back to its tab after the page reported navigating (a reload, which jsdom only pretends).
+  let handed = 0;
+  (window as unknown as { CLF_GEMINI_TIMINGS: unknown }).CLF_GEMINI_TIMINGS = { connectMs: 400, connectExtraMs: 1500, ...timings };
   (window as unknown as { chrome: unknown }).chrome = { runtime: { id: 'test', lastError: undefined, sendMessage(payload: Record<string, unknown>, reply: (value: unknown) => void) {
     if (payload.type === 'gemini_result') results.push(payload);
     if (payload.type !== 'gemini_state') sent.push(String(payload.type));
-    const commands = payload.type === 'gemini_state' && !handed ? [{ id: 'fill-1', kind: 'fill-app', url: NEW, connector: null }] : [];
-    if (commands.length) handed = true;
+    const due = handed <= results.filter(r => r.stage === 'navigating').length;
+    const commands = payload.type === 'gemini_state' && due ? [{ id: 'fill-1', kind: 'fill-app', url: NEW, connector: null }] : [];
+    if (commands.length) handed += 1;
     setTimeout(() => reply({ ok: true, commands }), 0);
   } } };
   window.eval(domSource);
@@ -127,7 +135,7 @@ async function addInGemini(apps: App[], { flakyMenus = 0, lateMs = 0, duplicateO
   }
   const panel = (window as unknown as { CLF_SETUP_PANEL: { read(): { state: string; title: string; steps: string[]; ending: string | null } | null } }).CLF_SETUP_PANEL.read();
   const style = (window.document.getElementById('cos-setup-panel') as HTMLElement | null)?.style.pointerEvents ?? null;
-  return { final: results.at(-1), pressed, apps, sent, panel, style, html: window.document.body.innerHTML };
+  return { final: results.at(-1), stages: results.map(r => r.stage), pressed, apps, sent, panel, style, html: window.document.body.innerHTML };
 }
 
 it('deletes every old and duplicate Core app first, keeps the one with this address, and adds nothing', async () => {
@@ -169,7 +177,7 @@ it('tries a delete that did not take again, and gives up after three tries witho
   expect(retried.final).toMatchObject({ stage: 'completed', outcome: 'connected' });
   expect(retried.pressed).toEqual(['menu did not open', 'menu did not open', `delete ${address('old-one')}`, `add ${NEW}`]);
   dom!.window.close(); dom = null;
-  const stuck = await addInGemini([{ name: 'Gem Web Code Core', url: address('old-one') }], { flakyMenus: 9 });
+  const stuck = await addInGemini([{ name: 'Gem Web Code Core', url: address('old-one') }], { flakyMenus: 9, timings: { fillReloads: 0 } });
   expect(stuck.final).toMatchObject({ stage: 'failed', error: 'delete-failed' });
   expect(stuck.pressed).toEqual(['menu did not open', 'menu did not open', 'menu did not open']);
   expect(stuck.apps).toEqual([{ name: 'Gem Web Code Core', url: address('old-one') }]);
@@ -210,10 +218,46 @@ it('presses Connect on "Save your custom app" too, once it is enabled, when Gemi
   expect(panel!.steps.slice(-3)).toEqual(['Connect', 'Saving the app', 'Checking the app in Gemini']);
 }, 30_000);
 
-it('fails the add when the list afterwards does not show exactly one app with this name and address', async () => {
-  const { final } = await addInGemini([], { duplicateOnAdd: true });
+it('fails the add when the list afterwards does not show exactly one app with this name and address, once no reload is left', async () => {
+  const { final } = await addInGemini([], { duplicateOnAdd: true, timings: { fillReloads: 0 } });
   expect(final).toMatchObject({ stage: 'failed', error: 'verify-failed' });
 }, 30_000);
+
+it('reloads the page and tries again when the check fails, keeping the added app and deleting the extra copy', async () => {
+  const { final, stages, pressed, apps } = await addInGemini([], { duplicateOnAdd: true });
+  expect(stages).toEqual(['navigating', 'completed']);
+  expect(final).toMatchObject({ outcome: 'current', existingUrl: NEW, verified: true });
+  expect(pressed).toEqual([`add ${NEW}`, `delete ${NEW}`]);
+  expect(apps).toEqual([{ name: 'Gem Web Code Core', url: NEW }]);
+}, 30_000);
+
+it('waits longer for a slow Connect without pressing it again while Gemini works', async () => {
+  const { final, stages, pressed, panel } = await addInGemini([], { connectDelayMs: 1000 });
+  expect(stages).toEqual(['completed']);
+  expect(final).toMatchObject({ outcome: 'connected', verified: true });
+  expect(pressed).toEqual([`add ${NEW}`]);
+  expect(panel!.steps).toContain('Gemini is slow to connect; waiting up to a minute more');
+}, 30_000);
+
+it('presses Connect once more, without a reload, when Gemini gave up on its first try', async () => {
+  const { final, stages, pressed } = await addInGemini([], { connectFails: 1 });
+  expect(stages).toEqual(['completed']);
+  expect(final).toMatchObject({ outcome: 'connected', verified: true });
+  expect(pressed).toEqual(['connect did nothing', `add ${NEW}`]);
+}, 30_000);
+
+it('reloads the page and adds the app again when Connect never finishes, and gives up only after 3 tries', async () => {
+  const fixed = await addInGemini([], { connectFails: 2 });
+  expect(fixed.stages).toEqual(['navigating', 'completed']);
+  expect(fixed.final).toMatchObject({ outcome: 'connected', verified: true });
+  expect(fixed.pressed).toEqual(['connect did nothing', 'connect did nothing', `add ${NEW}`]);
+  expect(fixed.panel!.steps.slice(0, 2)).toEqual(['Opening custom apps', 'Trying again on a fresh page (try 2 of 3)']);
+  dom!.window.close(); dom = null;
+  const stuck = await addInGemini([], { connectFails: 99 });
+  expect(stuck.stages).toEqual(['navigating', 'navigating', 'failed']);
+  expect(stuck.final).toMatchObject({ error: 'connect-failed' });
+  expect(stuck.pressed.filter(p => p.startsWith('add'))).toEqual([]);
+}, 60_000);
 
 const DELETE_STEP = (n: number) => `Deleting the old app (try ${n} of 3)`;
 
@@ -231,7 +275,7 @@ it('brings its tab to the front first, and the panel names each step, then done,
 }, 30_000);
 
 it('counts the delete tries in the panel and ends red with the same words the app shows', async () => {
-  const { panel } = await addInGemini([{ name: 'Gem Web Code Core', url: address('old-one') }], { flakyMenus: 9 });
+  const { panel } = await addInGemini([{ name: 'Gem Web Code Core', url: address('old-one') }], { flakyMenus: 9, timings: { fillReloads: 0 } });
   expect(panel).toMatchObject({ state: 'failed', steps: ['Opening custom apps', 'Checking existing apps', DELETE_STEP(1), DELETE_STEP(2), DELETE_STEP(3)],
     ending: `${GEMINI_ERRORS['delete-failed']} The app shows the same message in Setup.` });
 }, 60_000);

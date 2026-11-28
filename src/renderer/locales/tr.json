@@ -1,4 +1,10 @@
 {
+  "Gemini Core": "Gemini Core",
+  "Gemini Plugins": "Gemini eklentileri",
+  "Signed out": "Oturum kapalı",
+  "Not added": "Eklenmedi",
+  "Not reachable": "Ulaşılamıyor",
+  "Re-adding": "Yeniden ekleniyor",
   "Save here and replace any existing file?": "Buraya kaydedilip mevcut dosya değiştirilsin mi?",
   "Replace this CSV file?": "Bu CSV dosyası değiştirilsin mi?",
   "Replace file": "Dosyayı değiştir",
@@ -4181,6 +4187,7 @@
   "The message was withdrawn before it was sent.": "Mesaj gönderilmeden önce geri çekildi.",
   "Gemini was still answering in that chat.": "Gemini o sohbette hâlâ yanıt veriyordu.",
   "Gemini showed no progress for 30 minutes.": "Gemini 30 dakika boyunca ilerleme göstermedi.",
+  "Gemini's reply got stuck several times in a row, so the app stopped retrying. Reload the Gemini tab and send your message again.": "Gemini'nin yanıtı art arda birkaç kez takıldı, bu yüzden uygulama yeniden denemeyi bıraktı. Gemini sekmesini yeniden yükleyin ve mesajınızı tekrar gönderin.",
   "No signed-in, idle Gemini page took the message within 3 minutes.": "Oturumu açık, boşta hiçbir Gemini sayfası mesajı 3 dakika içinde almadı.",
   "No Gemini page is connected. Open gemini.google.com, signed in, in your own browser with the Gem Web Code extension (Google does not allow signing in inside the app's built-in browser).": "Hiçbir Gemini sayfası bağlı değil. gemini.google.com'u oturum açık olarak, Gem Web Code uzantısı olan kendi tarayıcınızda açın (Google, uygulamanın yerleşik tarayıcısında oturum açmaya izin vermiyor).",
   "The Gemini page stopped responding before sending.": "Gemini sayfası göndermeden önce yanıt vermeyi bıraktı.",

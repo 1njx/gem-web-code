@@ -36,6 +36,8 @@ export interface GeminiCommandSummary {
   approval?: string;
   /** send: Gemini's thinking headlines so far, newest last, while it works. */
   thinking?: string[];
+  /** send: the app queued this one by itself to continue that send, whose reply got stuck. */
+  recoveryOf?: string;
   /** fill-app: set when it adds the Plugins connector instead of Core. */
   app?: 'plugins';
 }
@@ -57,6 +59,8 @@ export interface GeminiStatus {
     connectorName: string | null; defaultModeId: string | null; defaultThinkingLevel: string | null; httpsTunnel?: boolean;
     /** geminiUrlFingerprint of the address last given for Gemini's custom app (copied, filled in, or read there). */
     givenUrlHash?: string | null;
+    /** geminiUrlFingerprint of the address last given for the Plugins custom app. */
+    givenPluginsUrlHash?: string | null;
     /** geminiUrlFingerprint of the address Gemini's list showed exactly once under the name after the last add. */
     verifiedUrlHash?: string | null;
     /** The hostname of the person's own Cloudflare tunnel for Gemini; its token is in the secret store. */
@@ -111,6 +115,7 @@ export const GEMINI_ERRORS: Record<string, string> = {
   'withdrawn': 'The message was withdrawn before it was sent.',
   'busy': 'Gemini was still answering in that chat.',
   'answer-timeout': 'Gemini showed no progress for 30 minutes.',
+  'stalled': "Gemini's reply got stuck several times in a row, so the app stopped retrying. Reload the Gemini tab and send your message again.",
   'no-ready-gemini-page': 'No signed-in, idle Gemini page took the message within 3 minutes.',
   'gemini-page-not-connected': "No Gemini page is connected. Open gemini.google.com, signed in, in your own browser with the Gem Web Code extension (Google does not allow signing in inside the app's built-in browser).",
   'page-did-not-respond': 'The Gemini page stopped responding before sending.',

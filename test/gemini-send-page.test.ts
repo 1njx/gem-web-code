@@ -84,7 +84,7 @@ const CARD = '<div class="attachment-container action-card"><response-element cl
 
 /** One authorized send on a page whose answer first asks for approval; `answer()` draws the real answer. */
 async function sendWithApproval(alwaysAllow: string | null, until: (results: Array<Record<string, unknown>>) => boolean,
-  { connector = null as string | null, cardApp = 'Gem Web Code Core', offered = [] as string[], choice = null as (() => string | null) | null, thinking = '' } = {}) {
+  { connector = null as string | null, cardApp = 'Gem Web Code Core', offered = [] as string[], choice = null as (() => string | null) | null, thinking = '', slow = false } = {}) {
   dom = new JSDOM(`<a aria-label="Google Account: Pat (pat@example.com)" href="#"></a>
     <infinite-scroller data-test-id="chat-history-container"></infinite-scroller>
     <rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea><button aria-label="Send message">send</button>`,
@@ -100,7 +100,8 @@ async function sendWithApproval(alwaysAllow: string | null, until: (results: Arr
       `<model-response>${thinking ? `<thinking-overlay><div class="thinking-container"><div class="animated-thinking-content"><span>${thinking}</span></div></div></thinking-overlay>` : ''}` +
       `<message-content><div class="markdown">${CARD.replace('Gem Web Code Core', cardApp)}</div></message-content></model-response></div>`;
     const buttons = [...doc.querySelectorAll('remy-confirmation-card-v2 button')];
-    buttons.find(b => b.textContent === 'Always allow')!.addEventListener('click', answer);
+    // A slow Gemini takes the press but draws nothing for a while.
+    buttons.find(b => b.textContent === 'Always allow')!.addEventListener('click', () => { pressed.push('Always allow'); if (!slow) answer(); });
     buttons.find(b => b.textContent === 'Allow once')!.addEventListener('click', () => { pressed.push('Allow once'); answer(); });
     buttons.find(b => b.textContent === "Don't allow")!.addEventListener('click', () => { pressed.push("Don't allow"); answer(); });
   });
@@ -180,6 +181,13 @@ it("Full access also presses Always allow on this app's Plugins card", async () 
     { cardApp: 'Chat On Steroids Plugins' });
   expect(results.map(r => r.stage)).toEqual(['sending', 'sent', 'completed']);
 }, 30_000);
+
+it('presses a card once, even when Gemini is slow to take it (each press adds a turn in Gemini)', async () => {
+  const slowStart = Date.now();
+  const slow = await sendWithApproval('Gem Web Code Core', () => Date.now() - slowStart > 12_000, { slow: true });
+  expect(slow.pressed).toEqual(['Always allow']);
+  expect(slow.results.map(r => r.stage)).toEqual(['sending', 'sent']);
+}, 40_000);
 
 it("Full access leaves another app's approval card to the person", async () => {
   const { results } = await sendWithApproval('Gem Web Code Core', r => r.some(x => x.stage === 'approval'), { cardApp: 'Some Other App' });

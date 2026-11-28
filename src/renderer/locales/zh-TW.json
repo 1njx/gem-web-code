@@ -1,4 +1,10 @@
 {
+  "Gemini Core": "Gemini Core",
+  "Gemini Plugins": "Gemini 外掛程式",
+  "Signed out": "已登出",
+  "Not added": "未新增",
+  "Not reachable": "無法連線",
+  "Re-adding": "正在重新新增",
   "Save here and replace any existing file?": "要儲存在此處並取代任何現有檔案嗎？",
   "Replace this CSV file?": "要取代此 CSV 檔案嗎？",
   "Replace file": "取代檔案",
@@ -4095,6 +4101,7 @@
   "The message was withdrawn before it was sent.": "訊息在傳送前已撤回。",
   "Gemini was still answering in that chat.": "Gemini 仍在該聊天中回答。",
   "Gemini showed no progress for 30 minutes.": "Gemini 已有 30 分鐘沒有任何進展。",
+  "Gemini's reply got stuck several times in a row, so the app stopped retrying. Reload the Gemini tab and send your message again.": "Gemini 的回覆連續多次卡住，應用程式已停止重試。請重新載入 Gemini 分頁，然後再次傳送訊息。",
   "No signed-in, idle Gemini page took the message within 3 minutes.": "3 分鐘內沒有已登入且閒置的 Gemini 頁面接收這則訊息。",
   "No Gemini page is connected. Open gemini.google.com, signed in, in your own browser with the Gem Web Code extension (Google does not allow signing in inside the app's built-in browser).": "沒有已連線的 Gemini 頁面。請在你自己裝有 Gem Web Code 擴充功能的瀏覽器中開啟並登入 gemini.google.com（Google 不允許在應用程式的內建瀏覽器中登入）。",
   "The Gemini page stopped responding before sending.": "Gemini 頁面在傳送前停止回應。",
