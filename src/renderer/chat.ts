@@ -20,7 +20,7 @@ import { imageStorageButton } from './image-storage.js';
 import { applyChatModels, applyComposerSessionModel, initChatModels, confirmedComposerModel, composerSendModel, ensureComposerModel, chatModelName, composerGeminiChoice, rememberComposerChoice, type GeminiChoice } from './chat-models.js';
 import { geminiErrorText } from './gemini.js';
 import type { GeminiCommandSummary } from '../shared/gemini.js';
-import { providerOfConversation } from '../shared/providers.js';
+import { providerConversationUrl, providerOfConversation } from '../shared/providers.js';
 import { marked, Marked, type TokenizerAndRendererExtension } from 'marked';
 import { safeExternalLink } from '../shared/external-link.js';
 import { AGENT_STATE_WORDS, createAgentPanel, workerName, workerSlotLimit } from './agent-panel.js';
@@ -180,6 +180,9 @@ let deps: Deps;
 let visible = false;
 
 let sessions: SessionSummary[] = [];
+/** True for a chat that lives in Gemini: its rows name Gemini, not ChatGPT. */
+const geminiSession = (id: string | null | undefined): boolean =>
+  providerOfConversation(sessions.find(row => row.id === id)?.conversationId) === 'gemini';
 let pressure = new Map<string, TokenPressure>();
 let sessionTotal = 0;
 let sessionPageCursor: { updatedAt: number; id: string } | null = null;
@@ -1337,7 +1340,8 @@ function sessionRow(summary: SessionSummary): HTMLElement {
   const items: RowMenuItem[] = [];
   const remove: RowMenuItem = {
     action: 'remove', icon: 'i-trash', danger: true, separated: true, label: () => t('Remove'),
-    title: () => t("Remove this chat and its saved history from the app. The chat stays in ChatGPT."),
+    title: () => geminiSession(summary.id) ? t("Remove this chat and its saved history from the app. The chat stays in Gemini.")
+      : t("Remove this chat and its saved history from the app. The chat stays in ChatGPT."),
     run: () => void deleteSession(summary.id)
   };
   if (isUnattributedSession(summary)) {
@@ -1359,7 +1363,7 @@ function sessionRow(summary: SessionSummary): HTMLElement {
     }
   } else if (summary.conversationId === null) {
     // A new chat whose first message has not gone out yet (#1759): no ChatGPT link to open, copy or block.
-    items.push({ action: 'rename', icon: 'i-pencil', label: () => t('Rename'), title: () => t("Rename this chat in the app. Its title in ChatGPT stays the same."), run: () => startRename(summary) });
+    items.push({ action: 'rename', icon: 'i-pencil', label: () => t('Rename'), title: () => geminiSession(summary.id) ? t("Rename this chat in the app. Its title in Gemini stays the same.") : t("Rename this chat in the app. Its title in ChatGPT stays the same."), run: () => startRename(summary) });
     items.push(...moveToProjectMenuItems(summary), ...chatGroupMenuItems(summary));
   } else {
     const policyLineage = [
@@ -1383,11 +1387,12 @@ function sessionRow(summary: SessionSummary): HTMLElement {
       }
     }
     items.push(
-      { action: 'rename', icon: 'i-pencil', label: () => t('Rename'), title: () => t("Rename this chat in the app. Its title in ChatGPT stays the same."), run: () => startRename(summary) },
+      { action: 'rename', icon: 'i-pencil', label: () => t('Rename'), title: () => geminiSession(summary.id) ? t("Rename this chat in the app. Its title in Gemini stays the same.") : t("Rename this chat in the app. Its title in ChatGPT stays the same."), run: () => startRename(summary) },
       { action: 'open', icon: 'i-out', label: () => t('Open in browser'), title: () => t("Open this chat in your browser"), run: () => void run(api.openSessionChat(summary.id)) },
-      // ChatGPT opens /c/<id> wherever the chat lives, a project included (#1107).
-      { action: 'copy-link', icon: 'i-copy', label: () => t('Copy link'), title: () => t("Copy this chat's ChatGPT link"),
-        run: async () => { if (await run(api.writeClipboard(`https://chatgpt.com/c/${summary.conversationId}`))) toast(t('Link copied')); } },
+      // ChatGPT opens /c/<id> wherever the chat lives, a project included (#1107); Gemini opens /app/<id>.
+      { action: 'copy-link', icon: 'i-copy', label: () => t('Copy link'),
+        title: () => geminiSession(summary.id) ? t("Copy this chat's Gemini link") : t("Copy this chat's ChatGPT link"),
+        run: async () => { if (await run(api.writeClipboard(providerConversationUrl(summary.conversationId!)))) toast(t('Link copied')); } },
       { action: 'share', icon: 'i-globe', label: () => t('Share as web page'),
         title: () => t('Save this chat as one web page file to send to anyone. You see the page before it is saved.'), run: () => openSharePage(summary.id) }
     );
@@ -1604,7 +1609,7 @@ function renameField(summary: SessionSummary): HTMLInputElement {
   field.dir = 'auto';
   field.value = renaming!.value;
   ui(field, 'aria-label', () => t("Name for this chat"));
-  ui(field, 'placeholder', () => t("Leave empty to use ChatGPT's title"));
+  ui(field, 'placeholder', () => geminiSession(summary.id) ? t("Leave empty to use Gemini's title") : t("Leave empty to use ChatGPT's title"));
   const own = (): boolean => renaming?.id === summary.id;
   // The row selects on click and starts a drag on pointer down; typing in its name does neither.
   for (const type of ['click', 'dblclick', 'pointerdown', 'mousedown']) field.addEventListener(type, (event) => event.stopPropagation());
@@ -5846,7 +5851,8 @@ function eventBody(event: SessionEvent, context?: { id: string; current: () => b
     }
     case 'assistant_message': {
       const box = el('div', 'said');
-      box.append(el('b', '', () => event.final ? 'ChatGPT' : t("ChatGPT (partial)")));
+      const gemini = geminiSession(context?.id ?? selectedId);
+      box.append(el('b', '', () => event.final ? (gemini ? 'Gemini' : 'ChatGPT') : gemini ? t("Gemini (partial)") : t("ChatGPT (partial)")));
       box.append(renderedMarkdown(event.message.text, event.renderedHtml, event.references));
       return box;
     }
@@ -5937,7 +5943,8 @@ function eventBody(event: SessionEvent, context?: { id: string; current: () => b
       if (stoppedTurnEnd(event, context?.history ?? events)) {
         const line = el('p', 'meta is-progress thinking-line turn-stopped');
         // A stop, not a success: the turn ended without finishing its work.
-        line.append(icon('i-stop', 'ico thinking-ico'), el('span', '', () => t("Stopped. ChatGPT no longer shows this turn running.")));
+        line.append(icon('i-stop', 'ico thinking-ico'), el('span', '', () => geminiSession(context?.id ?? selectedId)
+          ? t("Stopped. Gemini no longer shows this turn running.") : t("Stopped. ChatGPT no longer shows this turn running.")));
         return line;
       }
       const line = el(
@@ -5950,7 +5957,7 @@ function eventBody(event: SessionEvent, context?: { id: string; current: () => b
     case 'chat_error': {
       const notice = el('div', 'chat-error-notice');
       notice.setAttribute('role', 'status');
-      const presentation = () => chatErrorPresentation(event, context?.history ?? events);
+      const presentation = () => chatErrorPresentation(event, context?.history ?? events, geminiSession(context?.id ?? selectedId) ? 'gemini' : 'chatgpt');
       // The timeline signature includes this projection, so later completion/work repaints it.
       notice.classList.toggle('is-resolved', presentation().resolved);
       notice.classList.toggle('is-reloaded', presentation().reloaded);
@@ -7076,7 +7083,7 @@ function paintDetail(followBottom = historyBefore === null): void {
     // Its final text is not held. The shown text itself is compared: a revision can rewrite it to the same length.
     const sig = (held ? `${itemSignature({ kind: 'event', event: { ...held, seq: 0, time: 0, renderedHtml: undefined } })}\u0000held${JSON.stringify(held.references ?? [])}\u0000${held.message.text}`
       : itemSignature(item)) + (item.kind === 'event' && item.event.kind === 'chat_error'
-      ? JSON.stringify(chatErrorPresentation(item.event, events)) : '') + (answerTurn || looseAnswer ? '\u0000answer' : '') + (changedFiles ? `\u0000changes:${loadedEdits}` : '') +
+      ? JSON.stringify(chatErrorPresentation(item.event, events, geminiSession(selectedId) ? 'gemini' : 'chatgpt')) : '') + (answerTurn || looseAnswer ? '\u0000answer' : '') + (changedFiles ? `\u0000changes:${loadedEdits}` : '') +
       (item.kind === 'event' && stoppedTurnEnd(item.event, events) ? '\u0000stopped' : '') +
       (item.kind === 'compaction' && item !== latestCompaction ? '\u0000superseded' : '') +
       (item.kind === 'event' && editableQuestion(item.event, events) ? `\u0000edit:${laterMessages.get(item.event.seq) ?? 0}` : '');

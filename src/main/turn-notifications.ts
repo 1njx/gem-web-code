@@ -2,6 +2,7 @@ import type { SessionSummary } from '../shared/session.js';
 import { providerEntitiesAsMarkdown } from '../shared/content-reference.js';
 import { markdownVisibleText } from '../shared/markdown-text.js';
 import { mainText } from './main-texts.js';
+import { providerOfConversation } from '../shared/providers.js';
 
 /**
  * A notification when a chat finishes a turn while the window is in the background, like Codex's
@@ -20,10 +21,10 @@ const MAX_BODY = 140;
  * it, so underscores, "#1590" and "a > b" in the words stay (stripping those characters everywhere
  * turned "goal_r40.txt" into "goalr40.txt"). Code blocks are skipped; the first paragraph is shown.
  */
-export function noticeText(answer: string | null): string {
+export function noticeText(answer: string | null, gemini = false): string {
   const plain = markdownVisibleText(providerEntitiesAsMarkdown(answer ?? ''), { codeBlocks: false })
     .split(/\n\s*\n/).map(part => part.replace(/\s+/g, ' ').trim()).find(Boolean) ?? '';
-  if (!plain) return mainText('ChatGPT finished.');
+  if (!plain) return gemini ? mainText('Gemini finished.') : mainText('ChatGPT finished.');
   return plain.length <= MAX_BODY ? plain : `${plain.slice(0, MAX_BODY - 1).trimEnd()}…`;
 }
 
@@ -63,7 +64,7 @@ export function createTurnNotifier(deps: TurnNotifierDeps) {
         if (session.conversationId && deps.automated(session.conversationId)) continue;
         const desktop = deps.enabled() && !deps.focused() && !deps.recentlyNotified(id);
         if (!desktop && !deps.phone) continue;
-        const body = noticeText(await deps.lastAnswer(id).catch(() => null));
+        const body = noticeText(await deps.lastAnswer(id).catch(() => null), providerOfConversation(session.conversationId) === 'gemini');
         if (deps.phone) {
           const started = await deps.turnStartedAt?.(id).catch(() => null) ?? null;
           deps.phone({ sessionId: id, chatTitle: session.title || 'Gem Web Code', conversationId: session.conversationId ?? null,

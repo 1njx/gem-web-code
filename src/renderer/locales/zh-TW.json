@@ -4199,5 +4199,17 @@
   "Checks before trying it in a chat": "在聊天中試用前的檢查",
   "Gem Web Code Core": "Gem Web Code Core",
   "Gemini has reached its usage limit, so it did not answer. Wait until it resets (Gemini says when) or pick another model.": "Gemini 已達使用上限，因此沒有回答。請等待額度重設（Gemini 會說明時間），或選擇其他模型。",
-  "Gemini says: \"{0}\"": "Gemini 顯示：「{0}」"
+  "Gemini says: \"{0}\"": "Gemini 顯示：「{0}」",
+  "Gemini reported a problem": "Gemini 報告了問題",
+  "Open this chat in Gemini and check the error. If your message is already there, do not send it again; otherwise retry when the page is ready.": "在 Gemini 中開啟此對話並檢查錯誤。如果訊息已存在，請勿重複傳送；否則請在頁面就緒後重試。",
+  "Remove this chat and its saved history from the app. The chat stays in Gemini.": "從應用程式中移除此聊天及其儲存的歷史記錄。聊天仍保留在 Gemini 中。",
+  "Rename this chat in the app. Its title in Gemini stays the same.": "在 App 中重新命名此聊天。它在 Gemini 中的標題維持不變。",
+  "Copy this chat's Gemini link": "複製此對話的 Gemini 連結",
+  "Leave empty to use Gemini's title": "留空則使用 Gemini 中的標題",
+  "Gemini (partial)": "Gemini（部分）",
+  "Stopped. Gemini no longer shows this turn running.": "已停止。Gemini 不再顯示此回合正在執行。",
+  "Reload Gemini models": "重新載入 Gemini 模型",
+  "Message Gemini": "給 Gemini 發訊息",
+  "Gemini model": "Gemini 模型",
+  "Gemini finished.": "Gemini 已完成。"
 }

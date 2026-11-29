@@ -164,3 +164,10 @@ it('keeps a notice that is not recoverable exactly as recorded, spaces included 
   const text = '  Something  went wrong.\nRetry ';
   expect(chatErrorPresentation(error(text)).message).toBe(text);
 });
+
+it('names Gemini in a Gemini chat', () => {
+  const view = chatErrorPresentation(error('An unfamiliar provider error'), [], 'gemini');
+  expect(view.title).toBe('Gemini reported a problem');
+  expect(view.next).toContain('Open this chat in Gemini');
+  expect(chatErrorPresentation(error('An unfamiliar provider error')).title).toBe('ChatGPT reported a problem');
+});

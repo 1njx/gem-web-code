@@ -52,6 +52,7 @@ it('stays quiet while you are looking, when switched off, for stops and errors, 
 it('says the answer is ready when there is no answer text to show', () => {
   expect(noticeText(null)).toBe('ChatGPT finished.');
   expect(noticeText('   ')).toBe('ChatGPT finished.');
+  expect(noticeText(null, true)).toBe('Gemini finished.');
   expect(noticeText(`# Heading\n${'word '.repeat(80)}`).length).toBeLessThanOrEqual(140);
   expect(noticeText('[the docs](https://example.com) are `updated`')).toBe('the docs are updated');
   // ChatGPT's link cards come as private-use markup; the notice shows their label.

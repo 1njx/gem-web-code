@@ -1105,3 +1105,27 @@ describe('sending to Gemini from the composer', () => {
     expect(live.sent).toEqual([]);
   });
 });
+
+it("names Gemini, not ChatGPT, in a Gemini chat: its replies, its error notice and its menu, whose link opens Gemini", async () => {
+  const events = [
+    { kind: 'user_message', seq: 1, time: T0, turnId: 't1', messageId: 'q1', message: text('hi') },
+    { kind: 'assistant_message', seq: 2, time: T0 + 1, turnId: 't1', messageId: 'a1', message: text('Hello there'), final: true, state: 'final' },
+    { kind: 'chat_error', seq: 3, time: T0 + 2, turnId: 't1', message: text('Something broke'), recoverable: false },
+  ] as SessionEvent[];
+  const gemini = { ...summary(events), conversationId: 'gemini:abcdef0123456789', chatIds: ['gemini:abcdef0123456789'], selectedModel: undefined };
+  const { w } = await boot(events, true, [], [], { sessions: [gemini] });
+  const writeClipboard = vi.fn(async () => ({ ok: true, data: true }));
+  (w as any).api.writeClipboard = writeClipboard;
+  const doc = w.document;
+  await waitFor(() => expect([...doc.querySelectorAll('#timeline .said b')].map(name => name.textContent)).toContain('Gemini'));
+  expect(doc.querySelector('#timeline .chat-error-notice strong')!.textContent).toBe('Gemini reported a problem');
+  expect(doc.querySelector('#timeline .chat-error-notice .chat-error-next')!.textContent).toContain('Open this chat in Gemini');
+  expect(doc.getElementById('timeline')!.textContent).not.toContain('ChatGPT');
+  expect(doc.querySelector('label[for="chatInput"]')!.textContent).toBe('Message Gemini');
+  doc.querySelector<HTMLButtonElement>('#sessionList [data-id] .row-menu-button')!.click();
+  expect(menuItem(w, 'copy-link').title).toBe("Copy this chat's Gemini link");
+  expect(menuItem(w, 'rename').title).toContain('Its title in Gemini');
+  menuItem(w, 'copy-link').click();
+  await settle();
+  expect(writeClipboard).toHaveBeenCalledWith('https://gemini.google.com/app/abcdef0123456789');
+});

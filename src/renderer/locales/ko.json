@@ -4199,5 +4199,17 @@
   "Checks before trying it in a chat": "채팅에서 사용해 보기 전 확인 항목",
   "Gem Web Code Core": "Gem Web Code Core",
   "Gemini has reached its usage limit, so it did not answer. Wait until it resets (Gemini says when) or pick another model.": "Gemini가 사용 한도에 도달해 답하지 않았습니다. 한도가 초기화될 때까지 기다리거나(시점은 Gemini가 알려 줍니다) 다른 모델을 선택하세요.",
-  "Gemini says: \"{0}\"": "Gemini 메시지: \"{0}\""
+  "Gemini says: \"{0}\"": "Gemini 메시지: \"{0}\"",
+  "Gemini reported a problem": "Gemini가 문제를 보고했습니다",
+  "Open this chat in Gemini and check the error. If your message is already there, do not send it again; otherwise retry when the page is ready.": "Gemini에서 이 대화를 열고 오류를 확인하세요. 메시지가 이미 있다면 다시 보내지 말고, 없다면 페이지가 준비된 뒤 재시도하세요.",
+  "Remove this chat and its saved history from the app. The chat stays in Gemini.": "이 채팅과 저장된 기록을 앱에서 제거합니다. 채팅은 Gemini에 남아 있습니다.",
+  "Rename this chat in the app. Its title in Gemini stays the same.": "앱에서 이 채팅의 이름을 바꿉니다. Gemini의 제목은 그대로입니다.",
+  "Copy this chat's Gemini link": "이 채팅의 Gemini 링크 복사",
+  "Leave empty to use Gemini's title": "비워 두면 Gemini의 제목을 사용합니다",
+  "Gemini (partial)": "Gemini (일부)",
+  "Stopped. Gemini no longer shows this turn running.": "중지됨. Gemini에서 이 턴이 더 이상 실행 중으로 표시되지 않습니다.",
+  "Reload Gemini models": "Gemini 모델 새로고침",
+  "Message Gemini": "Gemini에 메시지",
+  "Gemini model": "Gemini 모델",
+  "Gemini finished.": "Gemini가 답변을 마쳤습니다."
 }

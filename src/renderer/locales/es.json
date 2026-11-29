@@ -4371,5 +4371,17 @@
   "Checks before trying it in a chat": "Comprobaciones antes de probarlo en un chat",
   "Gem Web Code Core": "Gem Web Code Core",
   "Gemini has reached its usage limit, so it did not answer. Wait until it resets (Gemini says when) or pick another model.": "Gemini ha alcanzado su límite de uso, así que no ha respondido. Espera a que se restablezca (Gemini indica cuándo) o elige otro modelo.",
-  "Gemini says: \"{0}\"": "Gemini dice: «{0}»"
+  "Gemini says: \"{0}\"": "Gemini dice: «{0}»",
+  "Gemini reported a problem": "Gemini informó de un problema",
+  "Open this chat in Gemini and check the error. If your message is already there, do not send it again; otherwise retry when the page is ready.": "Abre este chat en Gemini y revisa el error. Si tu mensaje ya aparece allí, no lo envíes de nuevo; de lo contrario, vuelve a intentarlo cuando la página esté lista.",
+  "Remove this chat and its saved history from the app. The chat stays in Gemini.": "Quitar este chat y su historial guardado de la app. El chat se mantiene en Gemini.",
+  "Rename this chat in the app. Its title in Gemini stays the same.": "Cambia el nombre de este chat en la app. Su título en Gemini no cambia.",
+  "Copy this chat's Gemini link": "Copiar el enlace de Gemini de este chat",
+  "Leave empty to use Gemini's title": "Déjalo vacío para usar el título de Gemini",
+  "Gemini (partial)": "Gemini (parcial)",
+  "Stopped. Gemini no longer shows this turn running.": "Detenido. Gemini ya no muestra este turno en curso.",
+  "Reload Gemini models": "Recargar modelos de Gemini",
+  "Message Gemini": "Escribir a Gemini",
+  "Gemini model": "Modelo de Gemini",
+  "Gemini finished.": "Gemini ha terminado."
 }

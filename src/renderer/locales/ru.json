@@ -4457,5 +4457,17 @@
   "Checks before trying it in a chat": "Проверки перед тем, как попробовать в чате",
   "Gem Web Code Core": "Gem Web Code Core",
   "Gemini has reached its usage limit, so it did not answer. Wait until it resets (Gemini says when) or pick another model.": "Gemini исчерпал лимит использования, поэтому не ответил. Дождитесь сброса (Gemini сообщает, когда) или выберите другую модель.",
-  "Gemini says: \"{0}\"": "Gemini пишет: «{0}»"
+  "Gemini says: \"{0}\"": "Gemini пишет: «{0}»",
+  "Gemini reported a problem": "Gemini сообщил о проблеме",
+  "Open this chat in Gemini and check the error. If your message is already there, do not send it again; otherwise retry when the page is ready.": "Откройте этот чат в Gemini и проверьте ошибку. Если ваше сообщение уже там, не отправляйте его повторно; иначе повторите попытку, когда страница будет готова.",
+  "Remove this chat and its saved history from the app. The chat stays in Gemini.": "Убрать этот чат и его сохранённую историю из приложения. В Gemini чат останется.",
+  "Rename this chat in the app. Its title in Gemini stays the same.": "Переименовать этот чат в приложении. Его название в Gemini не изменится.",
+  "Copy this chat's Gemini link": "Скопировать ссылку на этот чат в Gemini",
+  "Leave empty to use Gemini's title": "Оставьте пустым, чтобы использовать название из Gemini",
+  "Gemini (partial)": "Gemini (частично)",
+  "Stopped. Gemini no longer shows this turn running.": "Остановлено. Gemini больше не показывает этот ход как выполняющийся.",
+  "Reload Gemini models": "Перезагрузить модели Gemini",
+  "Message Gemini": "Сообщение Gemini",
+  "Gemini model": "Модель Gemini",
+  "Gemini finished.": "Gemini закончил."
 }

@@ -1,6 +1,7 @@
 import type { SessionEvent } from '../shared/session.js';
 import { positionOf } from '../shared/chronology.js';
 import { chatErrorDisplayText, chatErrorMessageKey, CONVERSATION_DELETED } from '../shared/chat-error.js';
+import type { ProviderId } from '../shared/providers.js';
 import { currentLanguage, t } from './i18n.js';
 
 type ChatError = Extract<SessionEvent, { kind: 'chat_error' }>;
@@ -38,14 +39,15 @@ const RESOLVED_NOTICES_LIMIT = 1000;
 const noticeKey = (error: ChatError): string => `${error.seq}:${error.time}:${error.turnId ?? ''}:${error.message.text}`;
 
 /** Presentation only: never infer send/reload authority from error prose. */
-export function chatErrorPresentation(error: ChatError, history: readonly SessionEvent[] = []) {
+export function chatErrorPresentation(error: ChatError, history: readonly SessionEvent[] = [], provider: ProviderId = 'chatgpt') {
   const text = error.message.text.trim();
+  const gemini = provider === 'gemini';
   if (text === CONVERSATION_DELETED) return { title: t('Chat deleted in ChatGPT'),
     message: t('ChatGPT no longer has this chat, so nothing more can be sent to it.'),
     next: t('Start a new chat to continue. This history stays in the app.'), resolved: false, reloaded: false };
   const thinking = text === 'Thinking failed';
   const stalled = text.startsWith('No visible progress for ten minutes.');
-  const title = thinking ? t('Thinking failed') : stalled ? t('Response stalled') : t('ChatGPT reported a problem');
+  const title = thinking ? t('Thinking failed') : stalled ? t('Response stalled') : gemini ? t('Gemini reported a problem') : t('ChatGPT reported a problem');
   // Older recordings described our open-turn bookkeeping as native generation.
   const message = thinking ? t('ChatGPT’s page reported a failure. This does not prove the work stopped.')
     : stalled ? t('No visible progress for ten minutes. The app could not confirm that this turn finished.') : chatErrorDisplayText(error.message.text, error.recoverable === true);
@@ -57,7 +59,8 @@ export function chatErrorPresentation(error: ChatError, history: readonly Sessio
       ? t('You can send a follow-up. Automatic recovery, when allowed, refreshes the page and waits five minutes before a queued continuation; new work postpones it.')
       : error.recoverable === true || stalled
         ? t('The app will try to refresh this chat when recovery is eligible. A refresh does not resend your message. If it stays stuck, open ChatGPT and check the page before retrying.')
-        : t('Open this chat in ChatGPT and check the error. If your message is already there, do not send it again; otherwise retry when the page is ready.');
+        : gemini ? t('Open this chat in Gemini and check the error. If your message is already there, do not send it again; otherwise retry when the page is ready.')
+          : t('Open this chat in ChatGPT and check the error. If your message is already there, do not send it again; otherwise retry when the page is ready.');
 
   // Use the existing recorded repair row, bounded by the next question/error.
   // Never borrow another turn's recovery, or treat a reload receipt as completion.

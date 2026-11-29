@@ -342,6 +342,11 @@ function paintComposerChoices(): void {
   const selected = $<HTMLSelectElement>('composerModel');
   const effort = $<HTMLSelectElement>('composerReasoning');
   const choices = composerModels();
+  const named = composerContext?.provider === 'gemini';
+  const input = document.querySelector('label[for="chatInput"]');
+  if (input) ui(input as HTMLElement, 'textContent', () => named ? t('Message Gemini') : t('Message ChatGPT'));
+  const toggleLabel = document.getElementById('composerModelToggle');
+  if (toggleLabel) ui(toggleLabel, 'aria-label', () => named ? t('Gemini model') : t('ChatGPT model'));
   const signature = choicesSignature(choices);
   if (models.dataset.signature === signature) return;
   models.dataset.signature = signature;
@@ -609,7 +614,8 @@ function paintStatus(): void {
     const node = document.getElementById(id);
     if (node) {
       ui(node, 'textContent', message);
-      if (id === 'composerModelStatus') node.hidden = catalog.state === 'ready' && !catalog.error;
+      // ChatGPT's model list says nothing about a Gemini chat's composer.
+      if (id === 'composerModelStatus') node.hidden = (catalog.state === 'ready' && !catalog.error) || composerContext?.provider === 'gemini';
     }
   }
   for (const id of ['refreshChatModels', 'refreshComposerModels']) {
@@ -619,8 +625,10 @@ function paintStatus(): void {
       button.disabled = false;
       if (id === 'refreshComposerModels') {
         button.hidden = false;
-        ui(button, 'title', () => catalog.state === 'pending' ? t("Reading ChatGPT models") : t("Reload ChatGPT models"));
-        ui(button, 'aria-label', () => catalog.state === 'pending' ? t('Reading ChatGPT models') : t('Reload ChatGPT models'));
+        const label = () => composerContext?.provider === 'gemini' ? t('Reload Gemini models')
+          : catalog.state === 'pending' ? t('Reading ChatGPT models') : t('Reload ChatGPT models');
+        ui(button, 'title', label);
+        ui(button, 'aria-label', label);
       }
     }
   }

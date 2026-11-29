@@ -9,6 +9,19 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.7] — Gemini chats say Gemini
+
+### Fixed
+
+- **Gemini chats name Gemini.** A Gemini chat labelled Gemini's replies "ChatGPT", and its error
+  notices ("ChatGPT reported a problem", "Open this chat in ChatGPT"), menu descriptions, rename
+  placeholder, message box label and model buttons said ChatGPT too. They now say Gemini, in all
+  12 languages.
+- **Copy link on a Gemini chat** copied `https://chatgpt.com/c/gemini:…`. It now copies the chat's
+  gemini.google.com link.
+- **A Gemini answer with no text to quote** notifies "Gemini finished." instead of "ChatGPT
+  finished.".
+
 ## [2.3.6] — Gemini says when it is out of usage
 
 ### Added
