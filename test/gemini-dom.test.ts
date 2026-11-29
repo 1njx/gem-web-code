@@ -388,6 +388,9 @@ describe('Gemini page adapter', () => {
     alert.textContent = "You've reached your limit for Deeper analysis. Try again later.";
     document.body.append(alert);
     expect(api.errors()).toEqual([{ text: alert.textContent, quota: true, signedOut: false }]);
+    // A plain "try again later" is not a usage limit.
+    alert.textContent = 'Something went wrong. Try again later.';
+    expect(api.errors()[0]).toMatchObject({ quota: false });
     expect(api.localized()).toBe(false);
     document.documentElement.lang = 'de';
     expect(api.localized()).toBe(true);

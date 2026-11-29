@@ -17,7 +17,7 @@ import { readDurable, writeDurableSoon } from './durable.js';
 import { logInfo, logWarn } from './logger.js';
 import { recordChatObservations, type ChatObservation } from './session/recorder.js';
 import { GEMINI_NATIVE_ID, PROVIDERS, geminiConversationKey } from '../shared/providers.js';
-import { geminiUrlFingerprint, type GeminiCommandSummary, type GeminiMode, type GeminiStatus, type GeminiThinkingLevel } from '../shared/gemini.js';
+import { GEMINI_ERRORS, geminiUrlFingerprint, type GeminiCommandSummary, type GeminiMode, type GeminiStatus, type GeminiThinkingLevel } from '../shared/gemini.js';
 
 export const PAGE_LIVE_MS = 60_000;
 const QUEUE_MS = 3 * 60_000;
@@ -472,11 +472,13 @@ export async function completeGeminiCommand(body: unknown, now = Date.now()): Pr
     }
     finish(command, 'failed', wasSent ? `sent; ${error}` : error);
     // The saved list said the model was there: read it again, so the picker shows what Gemini now says.
-    if (command.kind === 'send' && error === 'mode-unavailable') requestGeminiModes({ openPage: false });
+    if (command.kind === 'send' && (error === 'mode-unavailable' || error.startsWith('usage-limit'))) requestGeminiModes({ openPage: false });
     const conversationId = result.conversationId ?? command.conversationId;
     if (command.kind === 'send' && wasSent && conversationId) {
       command.conversationId = conversationId;
-      await recordTurn(command, conversationId, result.turnId ?? null, null, error);
+      // The chat keeps a sentence, with Gemini's own words (they say when the limit resets).
+      const recorded = error.startsWith('usage-limit: ') ? `${GEMINI_ERRORS['usage-limit']} Gemini says: "${error.slice(13)}"` : error;
+      await recordTurn(command, conversationId, result.turnId ?? null, null, recorded);
       // A reply stuck with nothing written (Gemini could not reach an app, live 2026-11-28) stays
       // stuck until its tab reloads: the app reloads it and asks Gemini to continue, a few times.
       const recoveries = command.recoveries ?? 0;

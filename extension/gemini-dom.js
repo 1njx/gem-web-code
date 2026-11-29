@@ -535,7 +535,7 @@ var CLF_GEMINI_DOM = (() => {
       const t = text(n);
       return {
         text: t,
-        quota: /limit|quota|try again later|reached/i.test(t),
+        quota: /\blimit\b|quota/i.test(t),
         signedOut: /sign in/i.test(t),
       };
     }).filter(e => e.text), []);

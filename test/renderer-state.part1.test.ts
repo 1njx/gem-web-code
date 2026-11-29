@@ -2458,3 +2458,33 @@ it('moves a chat to a project from its menu and undoes it from the toast (#1919)
   await waitFor(() => expect(toastText()).toBe('Moved out of its project. ChatGPT keeps it where it was.'));
   closeRowMenus(doc);
 });
+
+it('shows a spinner and what Gemini still waits on beside the connected dot', async () => {
+  const listeners: ((status: unknown) => void)[] = [];
+  const pushGemini = (status: unknown) => listeners.forEach(fn => fn(status));
+  const mounted = await mountChat({ hasApiKey: true }, [], {
+    getGeminiStatus: () => new Promise(() => undefined),
+    onGeminiChanged: (fn: (status: unknown) => void) => { listeners.push(fn); return () => undefined; }
+  });
+  vi.stubGlobal('Option', mounted.window.Option);
+  const doc = mounted.window.document;
+  mounted.push({ ...mounted.state, status: { ...mounted.state.status, state: 'connected' } });
+  const trigger = doc.getElementById('sidebarConnection')!;
+  const words = () => doc.getElementById('sidebarConnectionLoading')!.textContent;
+  expect(trigger.classList.contains('is-loading')).toBe(false);
+  const gemini = (pluginsHash: string | null) => ({
+    pages: 1, signIn: 'signed-in', account: null, selectedMode: null, localized: false, errors: [], quotaLimited: false,
+    catalog: null, commands: [], connectorSeenAt: null, toolsListedAt: Date.now(), address: { urlHash: 'core' },
+    settings: { connectorName: 'Gem Web Code Core', defaultModeId: null, defaultThinkingLevel: null,
+      givenUrlHash: 'core', givenPluginsUrlHash: pluginsHash }
+  });
+  // Core is reached; Plugins was added but Gemini has not called it yet.
+  pushGemini(gemini('plugins'));
+  expect(trigger.classList.contains('is-loading')).toBe(true);
+  expect(trigger.classList.contains('is-connected')).toBe(true);
+  expect(words()).toBe('Gemini Plugins · waiting');
+  // Nothing left to wait on: the dot alone again, also after the next app state.
+  pushGemini(gemini(null));
+  mounted.push({ ...mounted.state, status: { ...mounted.state.status, state: 'connected' } });
+  expect(trigger.classList.contains('is-loading')).toBe(false);
+});

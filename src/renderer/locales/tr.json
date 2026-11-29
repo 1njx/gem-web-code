@@ -4283,5 +4283,7 @@
   "gemini.example.com": "gemini.example.com",
   "eyJ… (or the whole install command)": "eyJ… (veya kurulum komutunun tamamı)",
   "Checks before trying it in a chat": "Bir sohbette denemeden önceki kontroller",
-  "Gem Web Code Core": "Gem Web Code Core"
+  "Gem Web Code Core": "Gem Web Code Core",
+  "Gemini has reached its usage limit, so it did not answer. Wait until it resets (Gemini says when) or pick another model.": "Gemini kullanım sınırına ulaştığı için yanıt vermedi. Sınır sıfırlanana kadar bekleyin (Gemini ne zaman olacağını söyler) veya başka bir model seçin.",
+  "Gemini says: \"{0}\"": "Gemini diyor ki: \"{0}\""
 }

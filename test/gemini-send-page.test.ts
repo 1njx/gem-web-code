@@ -45,7 +45,8 @@ it('waits on /app for a composer drawn late, then fills it and asks the app befo
   expect(results[1]).toMatchObject({ error: 'withdrawn' });
 });
 
-it("takes a finished answer whose busy marker a covered tab never cleared, once its text held still", async () => {
+/** One authorized new-chat send that Gemini answers with `answerHtml` (inside its model-response); returns what was reported. */
+async function sendAnswered(answerHtml: string) {
   dom = new JSDOM(`<a aria-label="Google Account: Pat (pat@example.com)" href="#"></a>
     <infinite-scroller data-test-id="chat-history-container"></infinite-scroller>
     <rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea><button aria-label="Send message">send</button>`,
@@ -58,7 +59,7 @@ it("takes a finished answer whose busy marker a covered tab never cleared, once 
   doc.querySelector('button[aria-label="Send message"]')!.addEventListener('click', () => {
     doc.querySelector('.ql-editor')!.textContent = '';
     doc.querySelector('infinite-scroller')!.innerHTML = '<div class="conversation-container" id="turn1"><user-query><div class="query-text">hi</div></user-query>' +
-      '<model-response><div aria-busy="true"><message-content><div class="markdown"><p>I can see one folder.</p></div></message-content></div></model-response></div>';
+      `<model-response>${answerHtml}</model-response></div>`;
   });
   const results: Array<Record<string, unknown>> = [];
   let handed = false;
@@ -71,8 +72,25 @@ it("takes a finished answer whose busy marker a covered tab never cleared, once 
   window.eval(domSource);
   window.eval(contentSource);
   for (const end = Date.now() + 20_000; Date.now() < end && !results.some(r => ['completed', 'failed'].includes(String(r.stage))); ) await new Promise(r => setTimeout(r, 100));
+  return results;
+}
+
+it("takes a finished answer whose busy marker a covered tab never cleared, once its text held still", async () => {
+  const results = await sendAnswered('<div aria-busy="true"><message-content><div class="markdown"><p>I can see one folder.</p></div></message-content></div>');
   expect(results.map(r => r.stage)).toEqual(['sending', 'sent', 'completed']);
   expect(results[2]).toMatchObject({ answer: 'I can see one folder.' });
+}, 30_000);
+
+it("reports Gemini's usage-limit notice given as the reply as a usage-limit failure, keeping Gemini's words", async () => {
+  const notice = "You've reached your limit for 2.5 Pro until Nov 29, 3:00 PM. Upgrade to Google AI Pro for higher limits.";
+  const results = await sendAnswered(`<message-content><div class="markdown"><p>${notice}</p></div></message-content>`);
+  expect(results.map(r => r.stage)).toEqual(['sending', 'sent', 'failed']);
+  expect(results[2]).toMatchObject({ error: `usage-limit: ${notice}`, quota: true });
+}, 30_000);
+
+it('takes an answer that only talks about limits as an answer', async () => {
+  const results = await sendAnswered('<message-content><div class="markdown"><p>The free plan has a daily limit on 2.5 Pro.</p></div></message-content>');
+  expect(results.map(r => r.stage)).toEqual(['sending', 'sent', 'completed']);
 }, 30_000);
 
 /** Gemini's tool approval card as drawn inside an answer (live markup 2026-11-25, trimmed). */

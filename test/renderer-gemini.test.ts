@@ -60,6 +60,8 @@ describe('Settings → Gemini', () => {
     expect(doc.getElementById('geminiCommands')!.textContent).toContain('it was not sent again');
     expect(geminiErrorText('sent; answer-timeout')).toBe('Sent, then: Gemini showed no progress for 30 minutes.');
     expect(geminiErrorText('Some text Gemini showed')).toBe('Some text Gemini showed');
+    expect(geminiErrorText("sent; usage-limit: You've reached your limit for 2.5 Pro until 3:00 PM.")).toBe('Sent, then: Gemini has reached its usage limit, ' +
+      `so it did not answer. Wait until it resets (Gemini says when) or pick another model. Gemini says: "You've reached your limit for 2.5 Pro until 3:00 PM."`);
     // A failed model read is shown beside Refresh with when it tries again.
     const at = Date.now() - 60_000;
     paintGemini(status({ catalog: null, modesFailure: { error: 'mode-list-invalid', at, retryAt: at + 600_000 } }));

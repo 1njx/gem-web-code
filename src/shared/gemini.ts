@@ -107,6 +107,7 @@ export const GEMINI_ERRORS: Record<string, string> = {
   'signed-out': 'Gemini is signed out in the browser. Sign in at gemini.google.com.',
   'page-not-english': 'The Gemini page is not in English. Custom MCP apps and this integration require Gemini in English.',
   'mode-unavailable': "Gemini would not switch to that model; it may have reached its usage limit. Pick another model or try again later.",
+  'usage-limit': "Gemini has reached its usage limit, so it did not answer. Wait until it resets (Gemini says when) or pick another model.",
   'requires-upgrade': 'That Gemini model needs a higher Google AI plan on this account.',
   'thinking-level-unavailable': 'That thinking level is not offered for the selected model.',
   'connector-not-offered': 'Gemini did not offer a connected app with that name. Check the app name in Settings → Gemini, or add the app to Gemini again from there.',

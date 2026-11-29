@@ -2517,6 +2517,7 @@ function paintClock(): void {
   ui(connectorRow, 'title', () => core?.lastRequestAt ? t("Reached {0}", [ago(core.lastRequestAt)]) : $('connectionPopoverConnector').textContent ?? '');
   ui(browserRow, 'title', () => bridge.lastSeenAt ? t("Seen {0}", [ago(bridge.lastSeenAt)]) : $('connectionPopoverBrowser').textContent ?? '');
   paintGeminiRows(status.surfaces);
+  paintConnectionLoading(connected);
   ui($('connectionPopoverTitle'), 'title', () => disconnecting ? t('Closing connection…') : status.handshakeAt !== null ? t("verified {0}", [ago(status.handshakeAt)]) : t("no handshake yet"));
 
   const triggerText = status.handshakeAt !== null && running
@@ -2541,7 +2542,17 @@ function paintGeminiRows(surfaces: AppState['status']['surfaces']): void {
   const page = !gemini || !gemini.pages ? ['bad', () => t('Not connected')] as const
     : gemini.signIn === 'signed-in' ? ['ok', () => t('Connected')] as const : ['wait', () => t('Signed out')] as const;
   set('connectionPopoverGemini', page[0], page[1]);
-  const app = (given: string | null | undefined, filling: boolean, reached: boolean, reachable: boolean): [ 'ok' | 'wait' | 'bad' | 'off', () => string] =>
+  const apps = geminiApps(surfaces);
+  set('connectionPopoverGeminiCore', ...apps.core);
+  set('connectionPopoverGeminiPlugins', ...apps.plugins);
+}
+
+type RowState = ['ok' | 'wait' | 'bad' | 'off', () => string];
+
+/** Each of this app's custom apps in Gemini: added, being re-added, reachable, reached. */
+function geminiApps(surfaces: AppState['status']['surfaces']): { core: RowState; plugins: RowState } {
+  const gemini = geminiStatusNow();
+  const app = (given: string | null | undefined, filling: boolean, reached: boolean, reachable: boolean): RowState =>
     filling ? ['wait', () => t('Re-adding')]
       : !given ? ['off', () => t('Not added')]
         : !reachable ? ['bad', () => t('Not reachable')]
@@ -2550,10 +2561,25 @@ function paintGeminiRows(surfaces: AppState['status']['surfaces']): void {
   const sameAddress = !!gemini?.address && gemini.address.urlHash === settings?.givenUrlHash;
   const reachable = !gemini?.reach || gemini.reach.ok;
   const fill = (id: string | undefined) => !!id && !!gemini?.commands.some(c => c.id === id && !['completed', 'failed', 'cancelled', 'unknown'].includes(c.stage));
-  set('connectionPopoverGeminiCore', ...app(settings?.givenUrlHash, fill(gemini?.autoFill?.id), sameAddress && !!gemini?.toolsListedAt, reachable));
   const pluginsSurface = surfaces.find(surface => surface.id === 'plugins');
-  set('connectionPopoverGeminiPlugins', ...app(settings?.givenPluginsUrlHash, fill(gemini?.pluginsAutoFill?.id),
-    !!pluginsSurface?.lastRequestAt && !!gemini?.connectorSeenAt, reachable));
+  return {
+    core: app(settings?.givenUrlHash, fill(gemini?.autoFill?.id), sameAddress && !!gemini?.toolsListedAt, reachable),
+    plugins: app(settings?.givenPluginsUrlHash, fill(gemini?.pluginsAutoFill?.id),
+      !!pluginsSurface?.lastRequestAt && !!gemini?.connectorSeenAt, reachable)
+  };
+}
+
+/**
+ * Connected, the capsule is a dot. While Gemini's Core or Plugins is still coming up, a spinner and
+ * what it waits on sit beside it, e.g. "Gemini Plugins · waiting".
+ */
+function paintConnectionLoading(connected = state?.status.state === 'connected'): void {
+  const capsule = $('sidebarConnection');
+  const apps = state && connected ? geminiApps(state.status.surfaces) : null;
+  const pending = !apps ? null : apps.core[0] === 'wait' ? ['Gemini Core', apps.core[1]] as const
+    : apps.plugins[0] === 'wait' ? ['Gemini Plugins', apps.plugins[1]] as const : null;
+  capsule.classList.toggle('is-loading', !!pending);
+  ui($('sidebarConnectionLoading'), 'textContent', () => pending ? `${t(pending[0])} · ${pending[1]()}` : '');
 }
 
 window.setInterval(paintClock, 1000);
@@ -3299,6 +3325,7 @@ $('updateExtension').addEventListener('click', () => {
 
 api.onStateChanged(apply);
 initGemini(api, toast, {
+  onStatus: () => { if (state) { paintGeminiRows(state.status.surfaces); paintConnectionLoading(); } },
   openSetupStep,
   addFolder: () => void addFolder(),
   // Gemini needs https and the OpenAI tunnel only serves ChatGPT: Gemini gets its own Cloudflare

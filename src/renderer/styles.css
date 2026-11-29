@@ -915,6 +915,15 @@ code {
 }
 .sidebar-connection.is-offline .sidebar-connection-dot,
 .sidebar-connection.is-error .sidebar-connection-dot { background: var(--red); }
+/* Connected while Gemini's Core or Plugins still comes up: a spinner and its status beside the dot. */
+.sidebar-connection-loading { display: none; }
+.sidebar-connection.is-connected.is-loading { grid-template-columns: 8px 0px auto; padding: 0 12px 0 13px; }
+.sidebar-connection.is-connected.is-loading .sidebar-connection-loading {
+  display: flex; align-items: center; gap: 6px; margin-left: 8px; min-width: 0; max-width: 170px; color: var(--soft);
+  font-size: calc(12px * var(--text-scale, 1)); }
+.sidebar-connection-loading > span { overflow: hidden; text-overflow: ellipsis; }
+.sidebar-connection-loading > i { width: 11px; height: 11px; border-width: 1.5px; margin: 0; }
+@container (max-width: 200px) { .sidebar-connection.is-connected.is-loading .sidebar-connection-loading > span { display: none; } }
 .connection-popover {
   position: fixed; z-index: 120; left: 12px; right: auto; bottom: 56px;
   width: min(160px, calc(100vw - 24px)); max-height: min(580px, calc(100vh - 70px)); overflow-y: auto;

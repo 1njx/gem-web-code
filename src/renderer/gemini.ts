@@ -22,8 +22,10 @@ export function geminiErrorText(code: string | null): string {
   if (!code) return '';
   const sent = code.startsWith('sent; ');
   const bare = sent ? code.slice(6) : code;
-  const known = GEMINI_ERRORS[bare];
-  const text = known === undefined ? bare : t(known);
+  // "usage-limit: <what Gemini said>" keeps Gemini's own words, which name when the limit resets.
+  const [, coded, said] = /^([a-z-]+): ([^]*)$/.exec(bare) ?? [];
+  const known = GEMINI_ERRORS[coded && said ? coded : bare];
+  const text = known === undefined ? bare : coded && said ? `${t(known)} ${t('Gemini says: "{0}"', [said])}` : t(known);
   return sent ? t('Sent, then: {0}', [text]) : text;
 }
 
@@ -107,6 +109,8 @@ function coreHttpsUrl(state: AppState): string | null {
 
 /** What the wizard's buttons ask of the rest of the app: Setup's own steps and the connection. */
 export interface GeminiSetupHooks {
+  /** A new Gemini status arrived: the connection capsule and its details repaint. */
+  onStatus?(): void;
   openSetupStep(step: 'browser' | 'access'): void;
   addFolder(): void;
   /** Gemini's own Cloudflare tunnel beside the OpenAI one, then connect if not connected. */
@@ -383,6 +387,7 @@ export function initGemini(api: AppApi, toast: (message: string) => void, hooks?
     geminiState = status;
     paintGemini(status);
     paintGeminiSetup();
+    hooks?.onStatus?.();
   };
   initGeminiSetup(api, toast, hooks);
   void api.getGeminiStatus().then(reply => { if (reply?.ok) paint(reply.data); }, () => undefined);

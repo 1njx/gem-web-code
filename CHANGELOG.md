@@ -9,6 +9,23 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.6] — Gemini says when it is out of usage
+
+### Added
+
+- **A usage-limit error for Gemini.** When Gemini hits its usage limit, the message fails with
+  "Gemini has reached its usage limit, so it did not answer", followed by Gemini's own words (they
+  say when it resets), in the notice and in the chat, in all 12 languages. It covers Gemini's limit
+  pop-up and a limit notice Gemini gives as its reply ("You've reached your limit for … until …"),
+  which was taken as an answer before. The app then reads Gemini's models again.
+- **The sidebar shows Gemini still coming up.** Connected while Gemini's Core or Plugins app is
+  still being added or reached, the connection button shows a spinner and what it waits on.
+
+### Fixed
+
+- **A "try again later" pop-up is not a usage limit.** Only a pop-up that names a limit or quota
+  counts, for the error and for the usage-limit hint in Settings → Gemini.
+
 ## [2.3.5] — Gemini tabs stay loaded and approval cards get pressed
 
 ### Fixed

@@ -8,7 +8,7 @@ import {
   AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, LOST_SEND_GRACE_MS, TAB_GONE_MS, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, TUNNEL_WAIT_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, noteGeminiTab, observeGeminiPage,
   queueGeminiFill, queueGeminiSend, requestGeminiModes, resetGeminiForTests, restoreGemini, saveGeminiSettings, sweep,
 } from '../src/main/gemini.js';
-import { geminiUrlFingerprint } from '../src/shared/gemini.js';
+import { GEMINI_ERRORS, geminiUrlFingerprint } from '../src/shared/gemini.js';
 import { flushRecorder, resetRecorderForTests } from '../src/main/session/recorder.js';
 import { findSessionByConversation, flushSessions, initSessionStore, readEvents, resetSessionStoreForTests, unsetSessionRootForTests } from '../src/main/session/store.js';
 import { geminiConversationKey, geminiNativeId, providerConversationUrl, providerOfConversation } from '../src/shared/providers.js';
@@ -269,6 +269,19 @@ describe('Gemini provider', () => {
     await flushRecorder();
     const session = await findSessionByConversation('gemini:abcdef0123456789');
     expect(JSON.stringify(await readEvents(session!.id))).toContain("You've reached your limit");
+  });
+
+  it("records a usage limit Gemini hit after sending as a sentence with Gemini's own words", async () => {
+    const id = (queueGeminiSend({ prompt: 'big job' }) as { id: string }).id;
+    observeGeminiPage({ tab: 1, snapshot: page() });
+    await completeGeminiCommand({ id, tab: 1, stage: 'sending' });
+    await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: 'abcdef0123456789' });
+    await completeGeminiCommand({ id, tab: 1, stage: 'failed', error: "usage-limit: You've reached your limit for 2.5 Pro until 3:00 PM.", quota: true });
+    expect(geminiStatus().commands[0]).toMatchObject({ stage: 'failed', error: "sent; usage-limit: You've reached your limit for 2.5 Pro until 3:00 PM." });
+    await flushRecorder();
+    const session = await findSessionByConversation('gemini:abcdef0123456789');
+    expect(JSON.stringify(await readEvents(session!.id))).toContain(JSON.stringify(
+      `${GEMINI_ERRORS['usage-limit']} Gemini says: "You've reached your limit for 2.5 Pro until 3:00 PM."`).slice(1, -1));
   });
 
   it('cancels only work that no page was authorized to send', async () => {

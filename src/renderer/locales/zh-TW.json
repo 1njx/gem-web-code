@@ -4197,5 +4197,7 @@
   "gemini.example.com": "gemini.example.com",
   "eyJ… (or the whole install command)": "eyJ…（或完整的安裝指令）",
   "Checks before trying it in a chat": "在聊天中試用前的檢查",
-  "Gem Web Code Core": "Gem Web Code Core"
+  "Gem Web Code Core": "Gem Web Code Core",
+  "Gemini has reached its usage limit, so it did not answer. Wait until it resets (Gemini says when) or pick another model.": "Gemini 已達使用上限，因此沒有回答。請等待額度重設（Gemini 會說明時間），或選擇其他模型。",
+  "Gemini says: \"{0}\"": "Gemini 顯示：「{0}」"
 }

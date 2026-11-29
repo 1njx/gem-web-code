@@ -67,6 +67,10 @@
 
   const result = (command, fields) => message({ type: 'gemini_result', id: command.id, ...fields });
 
+  // Gemini's usage-limit notice when it is the whole reply ("You've reached your limit for 2.5 Pro until …").
+  // shortcut: matched on Gemini's English wording, not seen live on a limited account; widen it once it is.
+  const USAGE_LIMIT = /^\s*(?:you['’]ve|you have) (?:reached|hit) (?:your|the)\b[^\n]{0,80}\blimit\b[^]{0,500}$/i;
+
   /** Gemini's apps compared loosely, as on the custom apps page. */
   // Gemini's custom app was named "Chat On Steroids Core" before 2.3.0. An account that still has it keeps
   // working: it is mentioned when the new name is not offered, and "Add it in Gemini for me" deletes it.
@@ -167,14 +171,19 @@
         // Gemini can flip Stop off a moment before the last tokens render; require a short quiet period.
         if (settledKey !== quietKey) { quietKey = settledKey; quietSince = Date.now(); }
         if (Date.now() - quietSince >= (last.final ? 1200 : 4000)) {
+          // Gemini can answer with its usage-limit notice instead of a reply: that is a failure, not an answer.
+          if (USAGE_LIMIT.test(last.answer)) {
+            return { stage: 'failed', conversationId: dom.conversationId(), turnId: last.id, error: `usage-limit: ${last.answer.trim()}`.slice(0, 600), quota: true };
+          }
           // The bridge takes at most 2 MiB per request: keep the text, drop markup that would not fit whole.
           return { stage: 'completed', conversationId: dom.conversationId(), turnId: last.id,
             answer: last.answer.slice(0, 400_000), ...(last.answerHtml.length <= 400_000 ? { answerHtml: last.answerHtml } : {}) };
         }
       } else { quietSince = 0; quietKey = ''; }
       if (!dom.generating() && errors.length && (!last || all.length <= before || !last.answer)) {
-        return { stage: 'failed', conversationId: dom.conversationId(), error: errors.map(e => e.text).join(' · '),
-          quota: errors.some(e => e.quota), signedOut: errors.some(e => e.signedOut) };
+        const quota = errors.some(e => e.quota), said = errors.map(e => e.text).join(' · ');
+        return { stage: 'failed', conversationId: dom.conversationId(), error: (quota ? `usage-limit: ${said}` : said).slice(0, 600),
+          quota, signedOut: errors.some(e => e.signedOut) };
       }
     }
     return { stage: 'failed', conversationId: dom.conversationId(), error: 'answer-timeout' };

@@ -4197,5 +4197,7 @@
   "gemini.example.com": "gemini.example.com",
   "eyJ… (or the whole install command)": "eyJ… (hoặc toàn bộ lệnh cài đặt)",
   "Checks before trying it in a chat": "Kiểm tra trước khi dùng thử trong một cuộc trò chuyện",
-  "Gem Web Code Core": "Gem Web Code Core"
+  "Gem Web Code Core": "Gem Web Code Core",
+  "Gemini has reached its usage limit, so it did not answer. Wait until it resets (Gemini says when) or pick another model.": "Gemini đã chạm giới hạn sử dụng nên không trả lời. Hãy đợi đến khi giới hạn được đặt lại (Gemini cho biết khi nào) hoặc chọn mô hình khác.",
+  "Gemini says: \"{0}\"": "Gemini cho biết: \"{0}\""
 }
