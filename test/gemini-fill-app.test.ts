@@ -12,7 +12,8 @@ const NEW = address('new-name');
 let dom: JSDOM | null = null;
 afterEach(() => { dom?.window.close(); dom = null; });
 
-interface App { name: string; url: string }
+/** `actions`: the app's "App actions" setting on its details page (live 2026-11-30), when drawn. */
+interface App { name: string; url: string; actions?: string }
 
 /**
  * Gemini's custom apps page as observed on 2026-11-22: a card per app, a details page with the
@@ -58,6 +59,18 @@ async function addInGemini(apps: App[], { flakyMenus = 0, lateMs = 0, duplicateO
       setTimeout(() => { if (dl.isConnected) dl.innerHTML = synced; }, 400);
     }
     button(details, '<button aria-label="Back to Connectors"></button>', () => { details.innerHTML = ''; });
+    if (app.actions) {
+      const setting = button(details, `<button class="permission-dropdown-button" aria-label="Exec, ${app.actions}"><span class="permission-label">${app.actions}</span></button>`, () => {
+        const menus = doc.getElementById('menus')!;
+        menus.innerHTML = '<div role="menu" class="permission-dropdown-menu"></div>';
+        for (const choice of ['Always allow', 'Always ask']) button(menus.firstElementChild!, `<button role="menuitem"><span class="gem-menu-item-label">${choice}</span></button>`, () => {
+          pressed.push(`${choice} on ${app.url}`);
+          app.actions = choice;
+          setting.querySelector('.permission-label')!.textContent = choice;
+          menus.innerHTML = '';
+        });
+      });
+    }
     button(details, '<button aria-label="More options"></button>', () => {
       // A menu that does not open (a slow page) the first `flakyMenus` times.
       if (flakyMenus > 0) { flakyMenus -= 1; pressed.push('menu did not open'); return; }
@@ -117,7 +130,7 @@ async function addInGemini(apps: App[], { flakyMenus = 0, lateMs = 0, duplicateO
   const sent: string[] = [];
   // The app hands the command back to its tab after the page reported navigating (a reload, which jsdom only pretends).
   let handed = 0;
-  (window as unknown as { CLF_GEMINI_TIMINGS: unknown }).CLF_GEMINI_TIMINGS = { connectMs: 400, connectExtraMs: 1500, ...timings };
+  (window as unknown as { CLF_GEMINI_TIMINGS: unknown }).CLF_GEMINI_TIMINGS = { connectMs: 400, connectExtraMs: 1500, allowMs: 300, ...timings };
   (window as unknown as { chrome: unknown }).chrome = { runtime: { id: 'test', lastError: undefined, sendMessage(payload: Record<string, unknown>, reply: (value: unknown) => void) {
     if (payload.type === 'gemini_result') results.push(payload);
     if (payload.type !== 'gemini_state') sent.push(String(payload.type));
@@ -129,7 +142,7 @@ async function addInGemini(apps: App[], { flakyMenus = 0, lateMs = 0, duplicateO
   window.eval(domSource);
   window.eval(panelSource);
   window.eval(contentSource);
-  for (const end = Date.now() + 25_000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 100))) {
+  for (const end = Date.now() + 40_000; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 100))) {
     const last = results.at(-1);
     if (last && ['completed', 'failed'].includes(String(last.stage))) break;
   }
@@ -286,3 +299,15 @@ it("says the panel's errors in exactly the app's words", () => {
   expect(entries.length).toBe(7);
   for (const [code, text] of entries) expect(text).toBe(GEMINI_ERRORS[code!]);
 });
+
+it('sets every action of the kept app to Always allow, and nothing on an app that already allows all', async () => {
+  const asking = await addInGemini([{ name: 'Gem Web Code Core', url: NEW, actions: 'Always ask' }]);
+  expect(asking.final).toMatchObject({ stage: 'completed', outcome: 'current', existingUrl: NEW });
+  expect(asking.pressed).toEqual([`Always allow on ${NEW}`]);
+  expect(asking.apps[0]?.actions).toBe('Always allow');
+  expect(asking.panel!.steps).toContain('Setting every action of the app to Always allow');
+  const allowing = await addInGemini([{ name: 'Gem Web Code Core', url: NEW, actions: 'Always allow' }]);
+  expect(allowing.final).toMatchObject({ stage: 'completed', outcome: 'current' });
+  expect(allowing.pressed).toEqual([]);
+  expect(allowing.panel!.steps).not.toContain('Setting every action of the app to Always allow');
+}, 30_000);

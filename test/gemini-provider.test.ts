@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, initConfigPath, saveConfig } from '../src/main/config.js';
 import { flushDurable, initDurableStore, readDurable, resetDurableForTests, writeDurableSoon } from '../src/main/durable.js';
 import {
-  AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, LOST_SEND_GRACE_MS, TAB_GONE_MS, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, TUNNEL_WAIT_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, noteGeminiTab, observeGeminiPage,
+  AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, LOST_SEND_GRACE_MS, MAX_RECOVERIES, RECOVERY_PROMPT, TAB_GONE_MS, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, TUNNEL_WAIT_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, noteGeminiTab, observeGeminiPage,
   queueGeminiFill, queueGeminiSend, requestGeminiModes, resetGeminiForTests, restoreGemini, saveGeminiSettings, sweep,
 } from '../src/main/gemini.js';
 import { GEMINI_ERRORS, geminiUrlFingerprint } from '../src/shared/gemini.js';
@@ -700,21 +700,23 @@ describe('Gemini app added again when the tunnel address changes', () => {
     expect(fills().at(-1)).toMatchObject({ stage: 'queued', app: 'plugins' });
   });
 
-  it('continues a stuck reply by itself: reloads the tab and sends "continue", at most twice in a row', async () => {
+  it('continues a stuck reply by itself: reloads the tab and says what went wrong, at most MAX_RECOVERIES times in a row', async () => {
     const queued = queueGeminiSend({ prompt: 'build it' });
     let id = (queued as { id: string }).id;
     const ids = [id];
-    for (let round = 0; round < 3; round++) {
+    for (let round = 0; round <= MAX_RECOVERIES; round++) {
       const [handed] = observeGeminiPage({ tab: 1, snapshot: page() }).commands;
-      expect(handed).toMatchObject({ id, ...(round ? { prompt: 'continue', reload: true, conversationId: '0819834086544111' } : {}) });
+      expect(handed).toMatchObject({ id, ...(round ? { prompt: RECOVERY_PROMPT, reload: true, conversationId: '0819834086544111' } : {}) });
       await completeGeminiCommand({ id, tab: 1, stage: 'sending' });
       await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: '0819834086544111' });
       expect(await completeGeminiCommand({ id, tab: 1, stage: 'failed', error: 'stalled', conversationId: '0819834086544111' })).toEqual({ ok: true });
       const next = geminiStatus().commands.find(c => c.recoveryOf === id);
-      if (round < 2) { expect(next).toMatchObject({ stage: 'queued' }); id = next!.id; ids.push(id); }
+      if (round < MAX_RECOVERIES) { expect(next).toMatchObject({ stage: 'queued' }); id = next!.id; ids.push(id); }
       else expect(next).toBeUndefined();
     }
-    expect(ids).toHaveLength(3);
+    expect(ids).toHaveLength(MAX_RECOVERIES + 1);
+    // It names the likely cause, so Gemini checks what is done instead of redoing a long step.
+    expect(RECOVERY_PROMPT).toContain('check what is already done');
   });
 
   it('holds a send while the new tunnel address does not answer from outside yet', () => {
@@ -860,6 +862,6 @@ describe('Gemini sends that lose their page or meet a busy chat', () => {
     await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: CHAT });
     await completeGeminiCommand({ id, tab: 1, stage: 'failed', error: 'stalled', conversationId: CHAT });
     expect(sends(2)).toEqual([]);
-    expect(sends(1)).toEqual([expect.objectContaining({ prompt: 'continue', reload: true })]);
+    expect(sends(1)).toEqual([expect.objectContaining({ prompt: RECOVERY_PROMPT, reload: true })]);
   });
 });

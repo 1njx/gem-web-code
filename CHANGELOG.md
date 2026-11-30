@@ -9,6 +9,27 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.8] — Long Gemini builds finish, and Gemini stops asking
+
+### Fixed
+
+- **Stuck Gemini replies continue properly.** Live, a long Roblox build stopped after a tool result
+  ("Connecting to Chat On Steroids Plugins"), and each automatic "continue" redid the same 20 KB
+  script and stalled again at the next long one. The recovery message now says what likely went
+  wrong and asks Gemini to check what is done and write long files in parts of about 150 lines; up
+  to 4 recoveries in a row instead of 2. With it, Gemini finished two full games.
+- **A stuck reply in a hidden tab is recovered.** A covered Gemini tab never moves on, and the page
+  asked once to come to the front (Windows often refuses). It now asks again every 2 minutes and
+  recovers the reply after 10 minutes hidden. A Roblox playtest window covering the browser caused
+  this every time Gemini pressed Play.
+- **The log names Gemini chats** as Gemini conversations, not ChatGPT ones.
+
+### Added
+
+- **Every action set to Always allow.** "Add it in Gemini for me" (and the automatic re-add) opens
+  the app's details page in Gemini and sets each group and action under App actions to Always
+  allow, for Core and Plugins.
+
 ## [2.3.7] — Gemini chats say Gemini
 
 ### Fixed

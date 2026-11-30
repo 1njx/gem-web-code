@@ -29,9 +29,11 @@
   const ANSWER_LIMIT_MS = 4 * 60 * 60_000;
   // Tests shorten these through CLF_GEMINI_TIMINGS; the page itself cannot reach this isolated world.
   const TIMINGS = { stallMs: 2 * 60_000, pressWaitMs: 60_000, connectMs: 20_000, connectExtraMs: 60_000, fillReloads: 2,
-    focusWaitMs: 5000, settleMs: 500, ...globalThis.CLF_GEMINI_TIMINGS };
+    focusWaitMs: 5000, settleMs: 500, allowMs: 8000, ...globalThis.CLF_GEMINI_TIMINGS };
   /** How long a reply may sit stuck (no Stop, nothing written, nothing to answer) before the app recovers it. */
   const STALL_MS = TIMINGS.stallMs;
+  /** How long a stuck reply in a hidden tab, brought forward in vain, waits before it is recovered anyway. */
+  const HIDDEN_STALL_MS = TIMINGS.hiddenStallMs ?? 5 * STALL_MS;
   /** How long a pressed approval card may still show before it is left to the person. */
   const PRESS_WAIT_MS = TIMINGS.pressWaitMs;
   const running = new Set();
@@ -84,7 +86,7 @@
     // A long task (many tool calls, each a new turn) may take hours: only ANSWER_IDLE_MS without any
     // progress ends the wait, and ANSWER_LIMIT_MS in all.
     const started = Date.now();
-    let stuckSince = 0, quietSince = 0, quietKey = '', askedKey = '', askedAt = 0, thought = '', progressKey = '', progressAt = started, toldAt = started;
+    let stuckSince = 0, hiddenSince = 0, focusedAt = 0, quietSince = 0, quietKey = '', askedKey = '', askedAt = 0, thought = '', progressKey = '', progressAt = started, toldAt = started;
     // Cards already pressed, by turn and question: Gemini redraws a card's element, never its turn id.
     const pressed = new Map();
     /**
@@ -125,11 +127,18 @@
       // Stuck: Gemini stopped generating with nothing written and nothing to answer (live 2026-11-28,
       // after it could not reach an app). It never moves again; the app reloads the tab and continues.
       // A card already answered with no text is stuck too once Gemini never adds its next turn.
-      // A hidden tab draws nothing (Gemini renders in animation frames), so only a shown one counts:
-      // it is brought to the front once instead, never "continued" on a reply Gemini may still write.
+      // A hidden tab draws nothing (Gemini renders in animation frames), so its stuck look may be only
+      // undrawn: it is brought to the front instead, again every STALL_MS (Windows often keeps another
+      // window in front). Gemini's page also stops going on to its next step while hidden (live
+      // 2026-11-30), so a reply still stuck and hidden after HIDDEN_STALL_MS is recovered all the same.
       const stuck = !dom.generating() && last && all.length > before && !approval && (last.card || (!last.final && !last.answer));
-      if (!stuck) stuckSince = 0;
-      else if (shownState() !== 'visible') { if (stuckSince !== -1) { stuckSince = -1; void message({ type: 'gemini_focus' }); } }
+      if (!stuck) { stuckSince = 0; hiddenSince = 0; }
+      else if (shownState() !== 'visible') {
+        if (!hiddenSince) hiddenSince = Date.now();
+        if (Date.now() - focusedAt > STALL_MS) { focusedAt = Date.now(); void message({ type: 'gemini_focus' }); }
+        if (Date.now() - hiddenSince > HIDDEN_STALL_MS) return { stage: 'failed', conversationId: dom.conversationId(), error: 'stalled' };
+        stuckSince = 0;
+      }
       else if (stuckSince <= 0) stuckSince = Date.now();
       else if (Date.now() - stuckSince > STALL_MS) return { stage: 'failed', conversationId: dom.conversationId(), error: 'stalled' };
       // The app expires a send it has not heard of for a while: tell it the page is still working.
@@ -282,6 +291,17 @@
    */
   async function fillApp(command) {
     const panel = globalThis.CLF_SETUP_PANEL;
+    /**
+     * Every action of this app runs without asking (the person's choice, 2026-11-30): its details page is opened
+     * (unless already open, `card` null) and each group and action set to "Always allow". A page that does not
+     * show these settings leaves the app as it is; the app itself is added either way.
+     */
+    async function allowAll(card) {
+      if (card && !(await dom.readCustomAppUrl(card))) return null;
+      const changed = await dom.allowAllActions(TIMINGS.allowMs, () => panel?.step('Setting every action of the app to Always allow'));
+      if (card) dom.backToList();
+      return changed;
+    }
     // Tries on a fresh page so far, kept across the reloads (the app hands the command back to this tab).
     const [triedId, triedCount] = (sessionStorage.getItem('clf-fill-try') || '').split('|');
     const reloads = triedId === command.id ? Number(triedCount) || 0 : 0;
@@ -347,6 +367,7 @@
       if (pass >= 2) return failed('delete-failed');
     }
     if (kept) {
+      await allowAll(cardsOf()[0]);
       panel?.done(`Done: Gemini already has ${name} with this address, and only once.`);
       return result(command, { stage: 'completed', outcome: 'current', existingUrl: kept, verified: true });
     }
@@ -392,6 +413,7 @@
     const added = cardsOf();
     if (added.length !== 1) return failed('verify-failed');
     const shown = await dom.readCustomAppUrl(added[0]);
+    if (shown === command.url) await allowAll(null);
     dom.backToList();
     if (shown !== command.url) return failed('verify-failed');
     panel?.done(`Done: ${name} is added and connected in Gemini, once, with this address.`);

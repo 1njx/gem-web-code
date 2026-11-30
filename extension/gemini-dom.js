@@ -626,6 +626,35 @@ var CLF_GEMINI_DOM = (() => {
     safe(() => document.querySelector('button[aria-label="Back to Connectors"]')?.click(), null);
   }
 
+  /** The permission buttons of the open app's "App actions": one per group ("Read only", "Write / delete"), then one per action. */
+  const permissionButtons = () => safe(() => [...document.querySelectorAll('button.permission-dropdown-button')].filter(visible), []);
+  const permissionOf = button => text(button.querySelector('.permission-label') || button);
+
+  /**
+   * Sets every action of the open app's details page to "Always allow" (live markup 2026-11-30: each group and
+   * action has a menu button labelled "<name>, <setting>" whose menu offers Always allow / Always ask). A group is
+   * set first, which sets its actions too; any action still asking is set after. `changing` is called once before
+   * the first change. Returns how many buttons it set, or null when the section is not drawn or a menu did not
+   * offer Always allow.
+   */
+  async function allowAllActions(ms = 8000, changing = () => {}) {
+    if (!(await waitFor(() => permissionButtons().length ? true : null, ms))) return null;
+    let changed = 0;
+    for (let tries = permissionButtons().length + 3; tries > 0; tries--) {
+      const button = permissionButtons().find(b => permissionOf(b) !== 'Always allow');
+      if (!button) return changed;
+      if (!changed) changing();
+      button.click();
+      const item = await waitFor(() => [...document.querySelectorAll('[role="menu"].permission-dropdown-menu [role="menuitem"]')]
+        .find(i => text(i.querySelector('.gem-menu-item-label') || i) === 'Always allow') || null, 3000);
+      if (!item) { safe(() => document.querySelector('.cdk-overlay-backdrop')?.click(), null); return null; }
+      item.click();
+      changed += 1;
+      await waitFor(() => permissionOf(button) === 'Always allow' || !button.isConnected ? true : null, 3000);
+    }
+    return null;
+  }
+
   /** The open details page's "More options" button (where Gemini's own Delete is). */
   function detailsMoreOptions() {
     return safe(() => [...document.querySelectorAll('button[aria-label="More options"]')]
@@ -746,6 +775,6 @@ var CLF_GEMINI_DOM = (() => {
     selectThinkingLevel, insertPrompt, composerText, mentionOptions, mentionConnector, appendPrompt,
     send, stopGeneration, turns, errors, sleep,
     localized, snapshot, parseOption,
-    onCustomApps, customAppCard, customAppCards, settledList, readCustomAppUrl, backToList, detailsMoreOptions, fillCreateForm, highlight, waitFor, visibleCreate, deleteCustomApp, connectStep, saveStep,
+    onCustomApps, customAppCard, customAppCards, settledList, readCustomAppUrl, backToList, detailsMoreOptions, fillCreateForm, highlight, waitFor, visibleCreate, deleteCustomApp, connectStep, saveStep, allowAllActions,
   };
 })();

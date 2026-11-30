@@ -14,6 +14,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { providerOfConversation } from '../../shared/providers.js';
 import sharp from 'sharp';
 import { userTitle } from './title.js';
 import type {
@@ -480,7 +481,7 @@ async function initializeSessionForConversation(
       conversationId,
       title: summary.title
     });
-    logInfo(`session started for a ChatGPT conversation (${summary.id})`);
+    logInfo(`session started for a ${providerOfConversation(conversationId) === 'gemini' ? 'Gemini' : 'ChatGPT'} conversation (${summary.id})`);
   }
   if (origin && known) await applyOrigin(summary.id, conversationId);
   if (known) await promoteGenericTitle(summary.id, title, extensionOrigin);

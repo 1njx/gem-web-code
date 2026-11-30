@@ -22,7 +22,7 @@ interface Run { results: Array<Record<string, unknown>>; sent: string[]; focused
  * The content script on a chat page holding `history`, handed `command` (a send to that page); `onSend`
  * draws Gemini's reaction to Send. Timers are shortened through CLF_GEMINI_TIMINGS.
  */
-async function run(command: Record<string, unknown>, { history = '', onSend = (_doc: Document) => {}, hidden = false, stop = false, stallMs = 1500, before = (_run: Run) => {}, stopAfterMs = 0, showOnFocus = false,
+async function run(command: Record<string, unknown>, { history = '', onSend = (_doc: Document) => {}, hidden = false, stop = false, stallMs = 1500, hiddenStallMs = 60_000, before = (_run: Run) => {}, stopAfterMs = 0, showOnFocus = false,
   until = (r: Array<Record<string, unknown>>) => r.some(x => ['completed', 'failed'].includes(String(x.stage))), ms = 15_000 } = {}): Promise<Run> {
   dom = new JSDOM(`<a aria-label="Google Account: Pat (pat@example.com)" href="#"></a>
     <infinite-scroller data-test-id="chat-history-container">${history}</infinite-scroller>
@@ -42,7 +42,7 @@ async function run(command: Record<string, unknown>, { history = '', onSend = (_
   });
   let handed = false;
   const t0 = Date.now();
-  (window as unknown as { CLF_GEMINI_TIMINGS: unknown }).CLF_GEMINI_TIMINGS = { stallMs, pressWaitMs: 2000, focusWaitMs: 800, settleMs: 100 };
+  (window as unknown as { CLF_GEMINI_TIMINGS: unknown }).CLF_GEMINI_TIMINGS = { stallMs, hiddenStallMs, pressWaitMs: 2000, focusWaitMs: 800, settleMs: 100 };
   (window as unknown as { chrome: unknown }).chrome = { runtime: { id: 'test', lastError: undefined, sendMessage(payload: Record<string, unknown>, reply: (value: unknown) => void) {
     if (payload.type === 'gemini_result') state.results.push(payload);
     if (payload.type === 'gemini_focus') { state.focused++; if (showOnFocus) state.shown = true; }
@@ -84,10 +84,17 @@ it('also reports a pressed card that Gemini never follows with a turn as stalled
   expect(r.results.at(-1)).toMatchObject({ stage: 'failed', error: 'stalled' });
 }, 30_000);
 
-it('never calls a hidden tab stalled (it draws nothing), and brings it to the front once instead', async () => {
+it('does not call a hidden tab stalled at once (it draws nothing), and keeps bringing it to the front', async () => {
   const r = await run({}, { hidden: true, ms: 14_000, onSend: doc => doc.querySelector('infinite-scroller')!.insertAdjacentHTML('beforeend', turn('t1', 'continue', '', true)) });
   expect(r.results.map(x => x.stage)).toEqual(['sending', 'sent']);
-  expect(r.focused).toBe(1);
+  // Once per stall period (1.5 s here): Windows often keeps another window in front of the browser.
+  expect(r.focused).toBeGreaterThanOrEqual(3);
+}, 30_000);
+
+it('recovers a reply still stuck in a hidden tab once it stayed hidden too long (live 2026-11-30)', async () => {
+  const r = await run({}, { hidden: true, hiddenStallMs: 5000, onSend: doc => doc.querySelector('infinite-scroller')!.insertAdjacentHTML('beforeend', turn('t1', 'continue', '', true)) });
+  expect(r.results.at(-1)).toMatchObject({ stage: 'failed', error: 'stalled' });
+  expect(r.focused).toBeGreaterThanOrEqual(2);
 }, 30_000);
 
 it('follows a reply it was handed back (watch) without typing or sending anything', async () => {

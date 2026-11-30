@@ -98,7 +98,15 @@ export const LOST_SEND_GRACE_MS = 15_000;
 export const TAB_GONE_MS = 2 * 60_000;
 
 /** How many stuck replies in a row the app recovers from by itself before telling the person. */
-const MAX_RECOVERIES = 2;
+export const MAX_RECOVERIES = 4;
+/**
+ * What the app sends to continue a stuck reply. Live 2026-11-30: a long Roblox build stalled right after
+ * Gemini wrote a 20 KB script, each "continue" redid that same step and stalled again at the next long
+ * one. Saying what went wrong lets Gemini check what is done and write long files in parts.
+ */
+export const RECOVERY_PROMPT = 'Your last reply stopped before it finished, most likely because one tool call was too long ' +
+  'to write in one go. Continue the task from where it stopped. First check what is already done instead of redoing it, ' +
+  'then write any long script or file in several smaller tool calls (about 150 lines each, adding to it piece by piece).';
 
 /** An answer to Gemini's tool approval card, pressed by the page: Allow once or Don't allow. */
 export type GeminiApprovalChoice = 'once' | 'deny';
@@ -483,7 +491,7 @@ export async function completeGeminiCommand(body: unknown, now = Date.now()): Pr
       // stuck until its tab reloads: the app reloads it and asks Gemini to continue, a few times.
       const recoveries = command.recoveries ?? 0;
       if (error === 'stalled' && recoveries < MAX_RECOVERIES) {
-        newCommand('send', { prompt: 'continue', conversationId, modeId: command.modeId, thinkingLevel: command.thinkingLevel,
+        newCommand('send', { prompt: RECOVERY_PROMPT, conversationId, modeId: command.modeId, thinkingLevel: command.thinkingLevel,
           connector: command.connector, recoveryOf: command.id, recoveries: recoveries + 1, reload: true, ...(command.tab !== null ? { preferTab: command.tab } : {}) }, now);
         logInfo(`gemini: send ${command.id.slice(0, 8)} got stuck; reloading its tab and continuing (${recoveries + 1} of ${MAX_RECOVERIES})`);
       }

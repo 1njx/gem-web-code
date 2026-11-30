@@ -169,6 +169,12 @@ name a send @-mentions, by default Gem Web Code Core); another app's card is lef
 allow is Gemini's own setting: Gemini then runs this app's tools, commands included, without asking,
 also in chats you start yourself. Revoke it in Gemini's settings for the app.
 
+**Every action set to Always allow.** "Add it in Gemini for me" (and the automatic re-add after a
+tunnel change) also opens the app's details page in Gemini and sets each group and action under
+**App actions** to **Always allow**, for Core and Plugins, so Gemini asks no approval for this
+app's tools. Change any of them back to Always ask there; the next re-add sets them to Always
+allow again.
+
 ## Models
 
 The app reads the account's models from Gemini's own picker and never guesses or changes your

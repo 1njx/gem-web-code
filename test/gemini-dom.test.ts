@@ -31,6 +31,7 @@ interface GeminiDom {
   highlight(node: HTMLElement, note: string): void;
   deleteCustomApp(name: string, ms?: number): Promise<boolean>;
   connectStep(): { dialog: HTMLElement; checkbox: HTMLInputElement; connect: HTMLButtonElement } | null;
+  allowAllActions(ms?: number): Promise<number | null>;
   sleep(ms: number): Promise<void>;
 }
 
@@ -511,5 +512,53 @@ describe('Gemini custom apps page', () => {
     expect(step.connect.textContent).toBe('Connect');
     document.querySelector('mat-dialog-container')!.insertAdjacentHTML('beforeend', '<mat-checkbox><input type="checkbox"></mat-checkbox>');
     expect(api.connectStep()).toBeNull();
+  });
+  // The open app's "App actions" (live markup 2026-11-30): a menu button per group and per action.
+  const permissionPage = (offers = ['Always allow', 'Always ask']) => {
+    const doc = document;
+    const button = (name: string, setting: string) => `<div class="permission-split-button"><button type="button" class="mat-mdc-menu-trigger permission-dropdown-button permission-split-main" aria-label="${name}, ${setting}" aria-haspopup="menu" aria-expanded="false"><span class="permission-label gds-body-m">${setting}</span></button><button type="button" aria-hidden="true" class="permission-split-dropdown"></button></div>`;
+    const group = (title: string, setting: string, rows: Array<[string, string]>) => `<div class="action-group"><div class="group-permission-container" data-group="${title}">${button(title, setting)}</div>
+      <div class="action-list">${rows.map(([name, value]) => `<div class="action-row"><span class="action-name">${name}</span><div class="action-permission-container">${button(name, value)}</div></div>`).join('')}</div></div>`;
+    doc.getElementById('dialogs')!.innerHTML = `<section id="app-actions">
+      ${group('Read only', 'Always ask', [['Read', 'Always ask'], ['Usage', 'Always ask']])}
+      ${group('Write / delete', 'Custom', [['Exec', 'Always ask'], ['Edit', 'Always allow']])}</section>`;
+    const pressed: string[] = [];
+    const set = (b: Element, value: string) => { b.querySelector('.permission-label')!.textContent = value; b.setAttribute('aria-label', `${b.getAttribute('aria-label')!.split(',')[0]}, ${value}`); };
+    for (const b of doc.querySelectorAll('button.permission-dropdown-button')) b.addEventListener('click', () => {
+      doc.body.insertAdjacentHTML('beforeend', `<div class="cdk-overlay-container"><div class="cdk-overlay-backdrop"></div><div role="menu" class="mat-mdc-menu-panel permission-dropdown-menu">${offers.map(o =>
+        `<button role="menuitem" class="mat-mdc-menu-item"><span class="mat-mdc-menu-item-text"><div class="gem-menu-item-label-container"><span class="gem-menu-item-label">${o}</span><span class="gem-menu-item-sublabel">Run this action without asking</span></div></span></button>`).join('')}</div></div>`);
+      const overlay = doc.body.lastElementChild!;
+      overlay.querySelector('.cdk-overlay-backdrop')!.addEventListener('click', () => overlay.remove());
+      for (const item of overlay.querySelectorAll('[role="menuitem"]')) item.addEventListener('click', () => {
+        const value = item.querySelector('.gem-menu-item-label')!.textContent!;
+        pressed.push(`${b.getAttribute('aria-label')!.split(',')[0]} → ${value}`);
+        set(b, value);
+        // A group's setting is its actions' setting.
+        const groupBox = b.closest('.group-permission-container');
+        if (groupBox) for (const row of groupBox.parentElement!.querySelectorAll('.action-row button.permission-dropdown-button')) set(row, value);
+        overlay.remove();
+      });
+    });
+    const settings = () => [...doc.querySelectorAll('button.permission-dropdown-button')].map(b => b.getAttribute('aria-label'));
+    return { pressed, settings };
+  };
+
+  it('sets every group and action of the open app to Always allow, the groups first', async () => {
+    const page = permissionPage();
+    expect(await api.allowAllActions(500)).toBe(2);
+    expect(page.pressed).toEqual(['Read only → Always allow', 'Write / delete → Always allow']);
+    expect(page.settings()).toEqual(['Read only, Always allow', 'Read, Always allow', 'Usage, Always allow', 'Write / delete, Always allow', 'Exec, Always allow', 'Edit, Always allow']);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    // All allowed already: nothing is pressed.
+    expect(await api.allowAllActions(500)).toBe(0);
+  });
+
+  it('changes nothing when the menu offers no Always allow, or the page has no action settings', async () => {
+    const page = permissionPage(['Always ask']);
+    expect(await api.allowAllActions(500)).toBeNull();
+    expect(page.pressed).toEqual([]);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    document.getElementById('dialogs')!.innerHTML = '';
+    expect(await api.allowAllActions(200)).toBeNull();
   });
 });
