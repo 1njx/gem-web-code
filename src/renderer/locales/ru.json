@@ -4469,5 +4469,7 @@
   "Reload Gemini models": "Перезагрузить модели Gemini",
   "Message Gemini": "Сообщение Gemini",
   "Gemini model": "Модель Gemini",
-  "Gemini finished.": "Gemini закончил."
+  "Gemini finished.": "Gemini закончил.",
+  "Own quiet Edge window": "Отдельное тихое окно Edge",
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini работает в отдельном окне Edge, которое остаётся позади других окон, поэтому приложение никогда не переключает ваши вкладки и не выводит Edge на передний план. У него свой профиль: войдите в Google там один раз, когда приложение его покажет. Выключено: Gemini использует ваш браузер и выводит его на передний план во время работы."
 }

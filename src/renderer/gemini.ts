@@ -74,6 +74,8 @@ export function paintGemini(status: GeminiStatus, now = Date.now()): void {
   const name = byId<HTMLInputElement>('geminiConnectorName');
   if (document.activeElement !== name) name.value = status.settings.connectorName ?? '';
   byId<HTMLInputElement>('geminiFullAccess').checked = status.settings.fullAccess === true;
+  byId<HTMLElement>('geminiQuietRow').hidden = status.quietAvailable !== true;
+  byId<HTMLInputElement>('geminiQuietBrowser').checked = status.settings.quietBrowser !== false;
 
   const list = byId('geminiCommands');
   list.replaceChildren(...status.commands.filter(c => c.kind === 'send').slice(-8).reverse().map(c => {
@@ -425,6 +427,9 @@ export function initGemini(api: AppApi, toast: (message: string) => void, hooks?
   });
   byId<HTMLInputElement>('geminiFullAccess').addEventListener('change', event => {
     void save({ fullAccess: (event.target as HTMLInputElement).checked });
+  });
+  byId<HTMLInputElement>('geminiQuietBrowser').addEventListener('change', event => {
+    void save({ quietBrowser: (event.target as HTMLInputElement).checked });
   });
 }
 

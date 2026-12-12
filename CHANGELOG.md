@@ -9,6 +9,26 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.9] — Gemini works quietly in its own window
+
+### Added
+
+- **Gemini's own quiet Edge window (Windows, on by default).** Live, the automatic re-add opened
+  and focused a Gemini tab in the person's browser every few minutes. Gemini now runs in a separate
+  Edge (profile `gemini-browser` in the app's data folder, extension loaded at start), placed behind
+  every window without taking focus and kept drawing while covered. It comes to the front only to
+  sign in, and goes behind again once signed in. Pages from any other browser are ignored while it
+  is on. When Edge turns the extension off in that profile (Developer mode off), the app turns
+  Developer mode on in that profile's own extensions page, at most every 10 minutes. Settings →
+  Gemini → "Own quiet Edge window" switches back to the person's browser.
+
+### Fixed
+
+- **Cloudflare quick tunnel refusals are retried.** cloudflared exits after "quick tunnel
+  provisioning failed with status 429"; the app now asks again after 15, 30, 60 and 120 s.
+- **A model at its usage limit says so.** Gemini's mode picker shows "Limit resets …" under a
+  limited model; the send now fails as `usage-limit` with that note instead of `mode-unavailable`.
+
 ## [2.3.8] — Long Gemini builds finish, and Gemini stops asking
 
 ### Fixed

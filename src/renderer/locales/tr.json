@@ -4297,5 +4297,7 @@
   "Reload Gemini models": "Gemini modellerini yeniden yükle",
   "Message Gemini": "Gemini'ye mesaj yaz",
   "Gemini model": "Gemini modeli",
-  "Gemini finished.": "Gemini tamamladı."
+  "Gemini finished.": "Gemini tamamladı.",
+  "Own quiet Edge window": "Ayrı sessiz Edge penceresi",
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini, diğer pencerelerinin arkasında kalan ayrı bir Edge penceresinde çalışır; böylece bu uygulama sekmelerini hiç değiştirmez ve Edge'i öne getirmez. Kendi profili vardır: uygulama gösterdiğinde orada bir kez Google'da oturum aç. Kapalı: Gemini kendi tarayıcını kullanır ve çalışırken öne getirir."
 }

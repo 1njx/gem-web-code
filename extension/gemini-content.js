@@ -238,6 +238,10 @@
       if (outcome.stage !== 'completed') return result(command, outcome);
     }
     if (command.modeId && !(await dom.selectMode(command.modeId))) {
+      // A model at its usage limit is greyed out with "Limit resets …" instead of its name (live
+      // 2026-12-01: a recovery failed "mode-unavailable" when it was Neon's usage limit).
+      const note = dom.modeFailure() === 'disabled' ? dom.modeNote() : null;
+      if (note && /\blimit\b|quota/i.test(note)) return result(command, { stage: 'failed', error: `usage-limit: ${note}`.slice(0, 600), quota: true });
       return result(command, { stage: 'failed', error: 'mode-unavailable', detail: `mode ${dom.modeFailure() || 'unknown'}` });
     }
     if (command.thinkingLevel && !(await dom.selectThinkingLevel(command.thinkingLevel))) {

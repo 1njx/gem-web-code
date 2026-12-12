@@ -156,6 +156,8 @@ const settingsSchema = z.object({
   namedTunnelHost: HOSTNAME.nullable().catch(null),
   // Full access: the page presses Gemini's "Always allow" on this app's tool approvals by itself.
   fullAccess: z.boolean().catch(false),
+  // Gemini works in its own quiet Edge window (gemini-browser.ts), on by default where there is one.
+  quietBrowser: z.boolean().catch(process.platform === 'win32'),
 });
 export type GeminiSettings = z.infer<typeof settingsSchema>;
 
@@ -164,17 +166,27 @@ let commands: Command[] = [];
 let catalog: { modes: GeminiMode[]; thinkingLevels: GeminiThinkingLevel[]; observedAt: number } | null = null;
 /** The last failed read of Gemini's model picker; cleared by a successful read. */
 let modesFailure: { error: string; at: number } | null = null;
-const NO_SETTINGS: GeminiSettings = { connectorName: null, defaultModeId: null, defaultThinkingLevel: null, httpsTunnel: false, givenUrlHash: null, verifiedUrlHash: null, givenPluginsUrlHash: null, namedTunnelHost: null, fullAccess: false };
+const NO_SETTINGS: GeminiSettings = { connectorName: null, defaultModeId: null, defaultThinkingLevel: null, httpsTunnel: false, givenUrlHash: null, verifiedUrlHash: null, givenPluginsUrlHash: null, namedTunnelHost: null, fullAccess: false, quietBrowser: process.platform === 'win32' };
 let settings: GeminiSettings = { ...NO_SETTINGS };
 let changed = (): void => {};
 /** Opens the custom apps page in the default browser (ipc.ts: Electron's shell.openExternal). */
 let openCustomApps = (): unknown => undefined;
 /** Asks the Core address from outside, through the tunnel (ipc.ts); true when this app's MCP server answered. */
 let probeAddress = (_url: string): unknown => false;
+/** Gemini's own quiet Edge window (ipc.ts → gemini-browser.ts); null where there is none. */
+let quietBrowser: { start(): unknown; show(): unknown; hide(): unknown } | null = null;
+/** When the quiet window was last started and last shown to sign in, so neither repeats every sweep. */
+let quietStartedAt = -Infinity;
+let quietShownAt = -Infinity;
+/** Shown to sign in and not signed in since: the first signed-in report sends it behind again. */
+let quietAwaitingSignIn = false;
+export const QUIET_START_EVERY_MS = 90_000;
+export const QUIET_SHOW_EVERY_MS = 10 * 60_000;
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 
-export function configureGemini(options: { changed: () => void; openCustomApps?: () => unknown; probeAddress?: (url: string) => unknown }): void {
+export function configureGemini(options: { changed: () => void; openCustomApps?: () => unknown; probeAddress?: (url: string) => unknown; quietBrowser?: { start(): unknown; show(): unknown; hide(): unknown } }): void {
   changed = options.changed;
+  if (options.quietBrowser) quietBrowser = options.quietBrowser;
   if (options.openCustomApps) openCustomApps = options.openCustomApps;
   if (options.probeAddress) probeAddress = options.probeAddress;
   if (!sweepTimer) { sweepTimer = setInterval(() => { if (sweep()) changed(); followGeminiAddress(followedUrl); followGeminiPluginsAddress(followedPluginsUrl); }, 10_000); sweepTimer.unref?.(); }
@@ -217,6 +229,7 @@ export function sweep(now = Date.now()): boolean {
   let any = false;
   const live = livePages(now);
   const pagesLive = live.length > 0;
+  if (!pagesLive && commands.some(c => c.stage === 'queued' && c.kind !== 'stop' && c.openPage)) startQuietBrowser(now);
   const signedOutOnly = pagesLive && live.every(([, page]) => page.signIn === 'signed-out');
   for (const command of commands) {
     const age = now - command.updatedAt;
@@ -325,6 +338,15 @@ export function observeGeminiPage(body: unknown, now = Date.now()): { ok: boolea
   if (!parsed.success) return { ok: false, commands: [] };
   const snapshot = snapshotSchema.parse(parsed.data.snapshot ?? {});
   const { tab } = parsed.data;
+  // The quiet window signed out of Google: shown once in a while for the person to sign in there.
+  if (snapshot.signIn === 'signed-out' && geminiUsesQuietBrowser() && now - quietShownAt >= QUIET_SHOW_EVERY_MS) {
+    quietShownAt = now;
+    quietAwaitingSignIn = true;
+    try { void Promise.resolve(quietBrowser!.show()).catch(() => undefined); } catch { /* shown again later */ }
+  } else if (snapshot.signIn === 'signed-in' && quietAwaitingSignIn && geminiUsesQuietBrowser()) {
+    quietAwaitingSignIn = false;
+    try { void Promise.resolve(quietBrowser!.hide()).catch(() => undefined); } catch { /* it stays where the person left it */ }
+  }
   const before = JSON.stringify(pages.get(tab)?.snapshot ?? null);
   pages.set(tab, { snapshot, seenAt: now });
   // A sent reply this page no longer runs (its tab or the extension reloaded): never sent again, but
@@ -678,7 +700,9 @@ export function queueGeminiFill(url: unknown, app: GeminiApp = 'core'): { ok: tr
   const id = newCommand('fill-app', { url: parsed.data, app, connector: app === 'plugins' ? GEMINI_PLUGINS_NAME : settings.connectorName }).id;
   // The default browser opens the custom apps page in front; the page there takes the command.
   // Only that fixed page is opened, never the Core address (it ends in a secret token).
-  try { void Promise.resolve(openCustomApps()).catch(() => undefined); } catch { /* the extension's own fallback still opens it */ }
+  // With the quiet window, its own copy of the extension opens the page there instead, behind everything.
+  if (geminiUsesQuietBrowser()) { if (!livePages().length) startQuietBrowser(Date.now()); }
+  else try { void Promise.resolve(openCustomApps()).catch(() => undefined); } catch { /* the extension's own fallback still opens it */ }
   return { ok: true, id };
 }
 
@@ -837,6 +861,7 @@ export function saveGeminiSettings(patch: unknown): { ok: boolean; error?: strin
     givenUrlHash: FINGERPRINT.nullable(),
     namedTunnelHost: HOSTNAME.nullable(),
     fullAccess: z.boolean(),
+    quietBrowser: z.boolean(),
   }).partial().strict().safeParse(patch);
   if (!parsed.success) return { ok: false, error: 'invalid-settings' };
   settings = { ...settings, ...Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined)) };
@@ -847,6 +872,16 @@ export function saveGeminiSettings(patch: unknown): { ok: boolean; error?: strin
 
 /** Whether the person asked for Gemini's own https tunnel next to the OpenAI one. */
 export function geminiWantsHttpsTunnel(): boolean { return settings.httpsTunnel; }
+
+/** Whether Gemini's work goes to its own quiet Edge window only (the person's own Edge is left alone). */
+export function geminiUsesQuietBrowser(): boolean { return settings.quietBrowser && quietBrowser !== null; }
+
+/** Starts the quiet window when work waits and no page of it reports, at most every QUIET_START_EVERY_MS. */
+function startQuietBrowser(now: number): void {
+  if (!geminiUsesQuietBrowser() || now - quietStartedAt < QUIET_START_EVERY_MS) return;
+  quietStartedAt = now;
+  try { void Promise.resolve(quietBrowser!.start()).catch(() => undefined); } catch { /* tried again at the next sweep */ }
+}
 
 /** The hostname of the person's own Cloudflare tunnel for Gemini, or null for a quick tunnel. */
 export function geminiNamedTunnelHost(): string | null { return settings.namedTunnelHost; }
@@ -905,11 +940,12 @@ export function geminiStatus(now = Date.now()): GeminiStatus {
     pluginsAutoFill: autoFills.plugins ? { id: autoFills.plugins.id, at: autoFills.plugins.at, retryAt: autoFillRetryAt(autoFills.plugins) } : null,
     address: address ? { ...address } : null,
     reach: reach ? { ...reach } : null,
+    quietAvailable: quietBrowser !== null,
   };
 }
 
 export function resetGeminiForTests(): void {
-  pages.clear(); commands = []; catalog = null; modesFailure = null; autoFills.core = null; autoFills.plugins = null; followedUrl = null; followedPluginsUrl = null; address = null; reach = null; probing = false;
+  quietBrowser = null; quietStartedAt = -Infinity; quietShownAt = -Infinity; quietAwaitingSignIn = false; pages.clear(); commands = []; catalog = null; modesFailure = null; autoFills.core = null; autoFills.plugins = null; followedUrl = null; followedPluginsUrl = null; address = null; reach = null; probing = false;
   probeAddress = () => false;
   settings = { ...NO_SETTINGS };
   changed = () => {};

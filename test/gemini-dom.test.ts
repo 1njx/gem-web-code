@@ -14,6 +14,7 @@ interface GeminiDom {
   inspectModes(): Promise<{ modes: Mode[]; thinkingLevels: Array<{ label: string; selected: boolean }> } | null>;
   selectMode(id: string, current?: () => boolean, ms?: number): Promise<boolean>;
   modeFailure(): string | null;
+  modeNote(): string | null;
   selectThinkingLevel(level: string): Promise<boolean>;
   insertPrompt(text: string): boolean;
   composerText(): string;
@@ -240,6 +241,18 @@ describe('Gemini page adapter', () => {
     expect(api.modeFailure()).toBe('upsell');
     expect(await api.selectMode('no-such-mode', () => true, 100)).toBe(false);
     expect(api.modeFailure()).toBe('missing');
+  });
+
+  it('keeps what a model at its usage limit says instead of its name', async () => {
+    // Live 2026-12-01: Neon greyed out with "Limit resets Nov 30, 9:22 PM" once its limit was used up.
+    document.querySelector('[data-test-id="bard-mode-menu-button"]')!.addEventListener('click', () => {
+      const neon = document.querySelector('[data-mode-id="e6fa609c3fa255c0"]');
+      neon?.setAttribute('aria-disabled', 'true');
+      if (neon) neon.innerHTML = '<div class="label-container"><span class="label">Deeper analysis</span><div class="sublabel">Limit resets Nov 30, 9:22 PM</div></div>';
+    });
+    expect(await api.selectMode('e6fa609c3fa255c0', () => true, 100)).toBe(false);
+    expect(api.modeFailure()).toBe('disabled');
+    expect(api.modeNote()).toBe('Limit resets Nov 30, 9:22 PM');
   });
 
   it('tries the picker again while a model is still disabled after a reload, then selects it', async () => {

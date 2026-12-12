@@ -4297,5 +4297,7 @@
   "Reload Gemini models": "Gemini-Modelle neu laden",
   "Message Gemini": "Nachricht an Gemini",
   "Gemini model": "Gemini-Modell",
-  "Gemini finished.": "Gemini ist fertig."
+  "Gemini finished.": "Gemini ist fertig.",
+  "Own quiet Edge window": "Eigenes ruhiges Edge-Fenster",
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini arbeitet in einem eigenen Edge-Fenster, das hinter deinen anderen Fenstern bleibt. So wechselt diese App nie deine Tabs und holt Edge nie nach vorne. Es hat ein eigenes Profil: Melde dich dort einmal bei Google an, wenn die App es zeigt. Aus: Gemini nutzt deinen eigenen Browser und holt ihn nach vorne, während es arbeitet."
 }

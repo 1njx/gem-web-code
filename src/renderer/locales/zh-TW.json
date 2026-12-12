@@ -4211,5 +4211,7 @@
   "Reload Gemini models": "重新載入 Gemini 模型",
   "Message Gemini": "給 Gemini 發訊息",
   "Gemini model": "Gemini 模型",
-  "Gemini finished.": "Gemini 已完成。"
+  "Gemini finished.": "Gemini 已完成。",
+  "Own quiet Edge window": "專用的安靜 Edge 視窗",
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini 會在一個獨立的 Edge 視窗中運作，這個視窗會留在其他視窗後方，因此本應用程式不會切換你的分頁，也不會把 Edge 帶到前景。它有自己的設定檔：當應用程式顯示它時，在其中登入 Google 一次。關閉：Gemini 會使用你自己的瀏覽器，並在運作時將它帶到前景。"
 }

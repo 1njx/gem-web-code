@@ -808,6 +808,10 @@ const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 // ------------------------------------------------------------- cloudflared
 
+/** Quick tunnels Cloudflare refused before they connected are asked for again, after 15 s, 30 s, 60 s, 120 s. */
+const QUICK_TUNNEL_RETRIES = 4;
+const QUICK_TUNNEL_RETRY_MS = 15_000;
+
 async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle> {
   const binary = locateBinary('cloudflared', opts.settings.binaryPath);
   if (!binary) {
@@ -824,7 +828,9 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
   // at a config of our own that names no tunnel and no ingress.
   const workDir = await createTunnelWorkDir();
   const configFile = path.join(workDir, 'quick-tunnel.yml');
-  await fs.writeFile(configFile, '# Gem Web Code quick tunnel: deliberately no named tunnel or ingress.\n', 'utf8');
+  // One real setting, so cloudflared does not log "Configuration file … was empty" as an error: that
+  // line stood in as the reason when a start failed for something else (live 2026-12-01).
+  await fs.writeFile(configFile, '# Gem Web Code quick tunnel: deliberately no named tunnel or ingress.\nno-autoupdate: true\n', 'utf8');
 
   const named = opts.named ?? null;
   const args = named
@@ -843,75 +849,97 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
       local.host
     ];
 
-  opts.report({ state: 'connecting-tunnel', detail: 'Starting cloudflared…' });
-
-  const child = spawn(binary, args, {
-    windowsHide: true,
-    detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    // Tunnel providers need the ordinary OS environment, never credentials inherited
-    // from a terminal that happened to launch Electron.
-    env: childEnv(named ? { TUNNEL_TOKEN: named.token } : undefined)
-  });
-
-  let settled = false;
   let stopped = false;
-  let lastError = '';
+  let child: ChildProcess | null = null;
+  let startupTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retries = 0;
 
-  const handleLine = (line: string): void => {
-    const match = named
-      ? /Registered tunnel connection/i.test(line) ? [`https://${named.host}`] : null
-      : /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i.exec(line);
-    if (match && !settled) {
+  const launch = (): void => {
+    opts.report({ state: 'connecting-tunnel', detail: 'Starting cloudflared…' });
+    const proc = spawn(binary, args, {
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // Tunnel providers need the ordinary OS environment, never credentials inherited
+      // from a terminal that happened to launch Electron.
+      env: childEnv(named ? { TUNNEL_TOKEN: named.token } : undefined)
+    });
+    child = proc;
+    let settled = false;
+    let lastError = '';
+
+    const handleLine = (line: string): void => {
+      const match = named
+        ? /Registered tunnel connection/i.test(line) ? [`https://${named.host}`] : null
+        : /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i.exec(line);
+      if (match && !settled) {
+        settled = true;
+        if (startupTimer) clearTimeout(startupTimer);
+        const publicUrl = `${match[0]}${local.pathname}`;
+        logInfo('quick tunnel connected');
+        markStartup('tunnel');
+        opts.report({
+          state: 'connected',
+          detail: 'Connected. Paste the URL below into ChatGPT or Gemini as a custom connector.',
+          publicUrl
+        });
+        return;
+      }
+      // "quick tunnel provisioning failed with status 429" has no ERR level on it (live 2026-12-01).
+      if (/\berr\b|\berror\b|\bfatal\b|\bfailed\b/i.test(line)) {
+        lastError = line.slice(0, 400);
+        logWarn(`cloudflared: ${lastError}`);
+      }
+    };
+
+    proc.stdout?.on('data', lineReader(handleLine));
+    proc.stderr?.on('data', lineReader(handleLine));
+
+    proc.on('exit', (code) => {
+      if (stopped || child !== proc) return;
+      if (startupTimer) clearTimeout(startupTimer);
+      const reason = lastError || `cloudflared stopped (exit ${code}).`;
+      // Cloudflare refuses new quick tunnels for a while after many were asked for (HTTP 429), and
+      // nothing retried a tunnel that never connected: the app sat disconnected until the person
+      // pressed Connect again (live 2026-12-01). Ask again, waiting longer each time.
+      if (!settled && !named && retries < QUICK_TUNNEL_RETRIES) {
+        retries += 1;
+        const wait = QUICK_TUNNEL_RETRY_MS * 2 ** (retries - 1);
+        logWarn(`cloudflared exited before connecting (${reason}); trying again in ${wait / 1000}s`);
+        opts.report({ state: 'connecting-tunnel', detail: `${reason} Trying again in ${wait / 1000}s (try ${retries + 1} of ${QUICK_TUNNEL_RETRIES + 1})…` });
+        retryTimer = setTimeout(() => { retryTimer = null; if (!stopped) launch(); }, wait);
+        retryTimer.unref?.();
+        return;
+      }
       settled = true;
-      const publicUrl = `${match[0]}${local.pathname}`;
-      logInfo('quick tunnel connected');
-      markStartup('tunnel');
-      opts.report({
-        state: 'connected',
-        detail: 'Connected. Paste the URL below into ChatGPT or Gemini as a custom connector.',
-        publicUrl
-      });
-      return;
-    }
-    if (/\berr\b|\berror\b|\bfatal\b/i.test(line)) {
-      lastError = line.slice(0, 400);
-      logWarn(`cloudflared: ${lastError}`);
-    }
+      void fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+      opts.report({ state: 'tunnel-unavailable', detail: reason });
+    });
+    proc.on('error', (err) => {
+      settled = true;
+      opts.report({ state: 'tunnel-unavailable', detail: `Could not start cloudflared: ${err.message}` });
+    });
+
+    startupTimer = setTimeout(() => {
+      if (!settled && !stopped && child === proc) {
+        opts.report({
+          state: 'tunnel-unavailable',
+          detail: lastError || 'cloudflared did not report a public URL within 45 seconds.'
+        });
+      }
+    }, 45_000);
+    startupTimer.unref?.();
   };
 
-  child.stdout.on('data', lineReader(handleLine));
-  child.stderr.on('data', lineReader(handleLine));
-
-  child.on('exit', (code) => {
-    void fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
-    if (stopped) return;
-    settled = true;
-    opts.report({
-      state: 'tunnel-unavailable',
-      detail: lastError || `cloudflared stopped (exit ${code}).`
-    });
-  });
-  child.on('error', (err) => {
-    settled = true;
-    opts.report({ state: 'tunnel-unavailable', detail: `Could not start cloudflared: ${err.message}` });
-  });
-
-  const startupTimer = setTimeout(() => {
-    if (!settled && !stopped) {
-      opts.report({
-        state: 'tunnel-unavailable',
-        detail: lastError || 'cloudflared did not report a public URL within 45 seconds.'
-      });
-    }
-  }, 45_000);
-  startupTimer.unref?.();
-
+  launch();
   return {
     stop: async () => {
       stopped = true;
-      clearTimeout(startupTimer);
+      if (startupTimer) clearTimeout(startupTimer);
+      if (retryTimer) clearTimeout(retryTimer);
       await stopTree(child);
+      await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
     }
   };
 }

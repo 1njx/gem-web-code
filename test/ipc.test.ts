@@ -35,6 +35,8 @@ vi.mock('electron', () => ({
 // This suite owns IPC behavior, not Electron's packaged-vs-checkout path discovery.
 vi.mock('../src/main/extension-path.js', () => ({ extensionDir: () => process.cwd(), shippedExtensionBuild: () => null, extensionUpdateOffer: () => null, prepareExtensionUpdate: () => null }));
 vi.mock('../src/main/browser.js', () => ({ openInPreferredBrowser: vi.fn(async () => 'chrome.exe') }));
+// The host's own Edge never starts from a test: Gemini uses the default browser here, as off Windows.
+vi.mock('../src/main/gemini-browser.js', () => ({ edgeExecutable: () => null, startQuietEdge: vi.fn(), showQuietEdge: vi.fn(), hideQuietEdge: vi.fn() }));
 const surfacePaths = vi.hoisted(() => ({ forget: vi.fn(async () => undefined) }));
 vi.mock('../src/main/mcp/persistent-paths.js', () => ({
   loadSurfaceTokens: vi.fn(async () => ({})), rememberSurfaceTokens: vi.fn(async () => true), forgetSurfaceTokens: surfacePaths.forget

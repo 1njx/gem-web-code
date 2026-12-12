@@ -4211,5 +4211,7 @@
   "Reload Gemini models": "Gemini 모델 새로고침",
   "Message Gemini": "Gemini에 메시지",
   "Gemini model": "Gemini 모델",
-  "Gemini finished.": "Gemini가 답변을 마쳤습니다."
+  "Gemini finished.": "Gemini가 답변을 마쳤습니다.",
+  "Own quiet Edge window": "전용 조용한 Edge 창",
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini가 다른 창 뒤에 머무는 별도의 Edge 창에서 작동하므로 이 앱이 탭을 바꾸거나 Edge를 앞으로 가져오지 않습니다. 전용 프로필을 사용합니다. 앱이 창을 보여 줄 때 한 번만 Google에 로그인하세요. 끄기: Gemini가 내 브라우저를 사용하고 작업하는 동안 앞으로 가져옵니다."
 }

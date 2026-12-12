@@ -67,7 +67,11 @@ export interface GeminiStatus {
     namedTunnelHost?: string | null;
     /** Full access: the page presses Gemini's "Always allow" on this app's tool approvals. */
     fullAccess?: boolean;
+    /** Gemini works in its own quiet Edge window, never the person's own Edge (Windows). */
+    quietBrowser?: boolean;
   };
+  /** Whether this computer can run Gemini's own quiet Edge window (Windows with Edge). */
+  quietAvailable?: boolean;
   commands: GeminiCommandSummary[];
   /** When an MCP request from Gemini's connector client (User-Agent "Google") last arrived this run. */
   connectorSeenAt?: number | null;

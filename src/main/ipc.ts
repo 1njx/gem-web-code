@@ -145,6 +145,7 @@ import {
   notifyBrowserActivity
 } from './bridge.js';
 import { extensionDir } from './extension-path.js';
+import { edgeExecutable, hideQuietEdge, showQuietEdge, startQuietEdge } from './gemini-browser.js';
 import { APP_VERSION, extensionDownloadUrl } from './version.js';
 import {
   deleteSession,
@@ -2942,8 +2943,15 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
     geminiPush.unref?.();
   };
   // "Add it in Gemini for me" opens Gemini's custom apps in the default browser, in front: that one page only.
+  // Gemini's own quiet Edge window (Windows, with Edge installed): its own profile under userData.
+  const quietProfile = path.join(app.getPath('userData'), 'gemini-browser');
   configureGemini({
     changed: pushGeminiSoon,
+    ...(process.platform === 'win32' && edgeExecutable() ? { quietBrowser: {
+      start: () => { const dir = extensionDir(); return dir ? startQuietEdge(quietProfile, dir) : undefined; },
+      show: () => showQuietEdge(quietProfile),
+      hide: () => hideQuietEdge(quietProfile),
+    } } : {}),
     openCustomApps: () => shell.openExternal(GEMINI_CUSTOM_APPS_URL),
     // Through the tunnel and back, as Gemini would; the probe header keeps it out of Gemini's own counts.
     probeAddress: async (url: string) => {

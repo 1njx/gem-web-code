@@ -4211,5 +4211,7 @@
   "Reload Gemini models": "Gemini のモデルを再読み込み",
   "Message Gemini": "Gemini にメッセージを送る",
   "Gemini model": "Gemini のモデル",
-  "Gemini finished.": "Gemini の回答が完了しました。"
+  "Gemini finished.": "Gemini の回答が完了しました。",
+  "Own quiet Edge window": "専用の目立たない Edge ウィンドウ",
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini はほかのウィンドウの後ろに置かれた別の Edge ウィンドウで動くため、このアプリがタブを切り替えたり Edge を前面に出したりすることはありません。専用のプロフィールを使います。アプリが表示したときに一度だけ Google にログインしてください。オフ：Gemini はあなた自身のブラウザーを使い、作業中は前面に出します。"
 }

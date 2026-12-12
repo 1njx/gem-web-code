@@ -4211,5 +4211,7 @@
   "Reload Gemini models": "Tải lại mô hình Gemini",
   "Message Gemini": "Nhắn Gemini",
   "Gemini model": "Mô hình Gemini",
-  "Gemini finished.": "Gemini đã trả lời xong."
+  "Gemini finished.": "Gemini đã trả lời xong.",
+  "Own quiet Edge window": "Cửa sổ Edge riêng, yên lặng",
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini làm việc trong một cửa sổ Edge riêng nằm phía sau các cửa sổ khác, nên ứng dụng này không bao giờ đổi tab của bạn hay đưa Edge lên trước. Cửa sổ có hồ sơ riêng: hãy đăng nhập Google ở đó một lần khi ứng dụng hiển thị nó. Tắt: Gemini dùng trình duyệt của bạn và đưa nó lên trước khi làm việc."
 }

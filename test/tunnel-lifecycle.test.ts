@@ -568,4 +568,47 @@ describe('Cloudflare quick tunnel', () => {
     await handle.stop();
     expect(fixture.removedDirectories).toContain(path.dirname(config));
   });
+
+  // Cloudflare answers 429 when too many quick tunnels were asked for lately, on a line without an
+  // ERR level; the app showed cloudflared's "config was empty" line and never asked again (2026-12-01).
+  it('asks again for a quick tunnel Cloudflare refused, showing the real reason, and gives up after 4 more tries', async () => {
+    vi.useFakeTimers();
+    fixture.written.clear();
+    const reports: Array<{ state: string; detail?: string; publicUrl?: string | null }> = [];
+    const handle = await startTunnel({ localUrl: 'http://127.0.0.1:4321/mcp/core/token', settings: { ...settings, kind: 'cloudflared' as const, tunnelId: '' }, apiKey: '', report: (r) => { reports.push(r); } });
+    const [, args] = fixture.spawn.mock.calls[0] as unknown as [string, string[]];
+    expect(fixture.written.get(args[args.indexOf('--config') + 1]!)).toMatch(/^no-autoupdate: true$/m);
+    const refuse = (child: any) => {
+      child.stderr.emit('data', Buffer.from('2026-12-01T04:28:16Z INF Requesting new quick Tunnel on trycloudflare.com...\nquick tunnel provisioning failed with status 429: [10000] Tunnel store request failed\n'));
+      child.exitCode = 1;
+      child.emit('exit', 1);
+    };
+    refuse(fixture.children[0]);
+    expect(reports.at(-1)).toMatchObject({ state: 'connecting-tunnel' });
+    expect(reports.at(-1)!.detail).toContain('status 429');
+    expect(reports.at(-1)!.detail).toContain('Trying again in 15s (try 2 of 5)');
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(fixture.spawn).toHaveBeenCalledTimes(2);
+    // The second try connects.
+    fixture.children[1].stderr.emit('data', Buffer.from('INF |  https://second-try-words.trycloudflare.com  |\n'));
+    expect(reports.at(-1)).toMatchObject({ state: 'connected', publicUrl: 'https://second-try-words.trycloudflare.com/mcp/core/token' });
+    await handle.stop();
+
+    // Refused every time: 4 more tries (15 s, 30 s, 60 s, 120 s apart), then unavailable with the reason.
+    fixture.children.length = 0;
+    fixture.spawn.mockClear();
+    reports.length = 0;
+    const again = await startTunnel({ localUrl: 'http://127.0.0.1:4321/mcp/core/token', settings: { ...settings, kind: 'cloudflared' as const, tunnelId: '' }, apiKey: '', report: (r) => { reports.push(r); } });
+    for (const wait of [15_000, 30_000, 60_000, 120_000]) {
+      refuse(fixture.children.at(-1));
+      await vi.advanceTimersByTimeAsync(wait);
+    }
+    expect(fixture.spawn).toHaveBeenCalledTimes(5);
+    refuse(fixture.children.at(-1));
+    expect(reports.at(-1)).toMatchObject({ state: 'tunnel-unavailable' });
+    expect(reports.at(-1)!.detail).toContain('status 429');
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(fixture.spawn).toHaveBeenCalledTimes(5);
+    await again.stop();
+  });
 });

@@ -7,6 +7,7 @@ import { flushDurable, initDurableStore, readDurable, resetDurableForTests, writ
 import {
   AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, LOST_SEND_GRACE_MS, MAX_RECOVERIES, RECOVERY_PROMPT, TAB_GONE_MS, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, TUNNEL_WAIT_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, noteGeminiTab, observeGeminiPage,
   queueGeminiFill, queueGeminiSend, requestGeminiModes, resetGeminiForTests, restoreGemini, saveGeminiSettings, sweep,
+  QUIET_SHOW_EVERY_MS, QUIET_START_EVERY_MS, geminiUsesQuietBrowser,
 } from '../src/main/gemini.js';
 import { GEMINI_ERRORS, geminiUrlFingerprint } from '../src/shared/gemini.js';
 import { flushRecorder, resetRecorderForTests } from '../src/main/session/recorder.js';
@@ -865,3 +866,52 @@ describe('Gemini sends that lose their page or meet a busy chat', () => {
     expect(sends(1)).toEqual([expect.objectContaining({ prompt: RECOVERY_PROMPT, reload: true })]);
   });
 });
+
+describe("Gemini's own quiet Edge window", () => {
+  const url = `https://merit-totally-iowa-billion.trycloudflare.com/mcp/core/${'a'.repeat(43)}`;
+  it('starts the quiet window instead of opening the default browser, at most every 90 s, and shows it only to sign in', () => {
+    const opened: number[] = [], started: number[] = [], shown: number[] = [], hidden: number[] = [];
+    configureGemini({ changed: () => undefined, openCustomApps: () => opened.push(1),
+      quietBrowser: { start: () => started.push(1), show: () => shown.push(1), hide: () => hidden.push(1) } });
+    saveGeminiSettings({ quietBrowser: true });
+    expect(geminiUsesQuietBrowser()).toBe(true);
+    queueGeminiFill(url);
+    expect(opened).toEqual([]);
+    expect(started).toHaveLength(1);
+    // Still no page: started again only after QUIET_START_EVERY_MS.
+    sweep(Date.now() + 1000);
+    expect(started).toHaveLength(1);
+    sweep(Date.now() + QUIET_START_EVERY_MS + 1000);
+    expect(started).toHaveLength(2);
+    // Its page signed out of Google: shown once, then not again within QUIET_SHOW_EVERY_MS.
+    const now = Date.now();
+    observeGeminiPage({ tab: 1, snapshot: page({ signIn: 'signed-out', account: null }) }, now);
+    observeGeminiPage({ tab: 1, snapshot: page({ signIn: 'signed-out', account: null }) }, now + 1000);
+    expect(shown).toHaveLength(1);
+    observeGeminiPage({ tab: 1, snapshot: page({ signIn: 'signed-out', account: null }) }, now + QUIET_SHOW_EVERY_MS);
+    expect(shown).toHaveLength(2);
+    // Signed in there: sent behind once, not on every later report.
+    expect(hidden).toEqual([]);
+    observeGeminiPage({ tab: 1, snapshot: page() }, now + QUIET_SHOW_EVERY_MS + 1000);
+    observeGeminiPage({ tab: 1, snapshot: page() }, now + QUIET_SHOW_EVERY_MS + 2000);
+    expect(hidden).toHaveLength(1);
+    expect(geminiStatus().quietAvailable).toBe(true);
+  });
+
+  it('opens the default browser as before when the setting is off or there is no quiet window', () => {
+    const opened: number[] = [], started: number[] = [];
+    configureGemini({ changed: () => undefined, openCustomApps: () => opened.push(1), quietBrowser: { start: () => started.push(1), show: () => undefined, hide: () => undefined } });
+    saveGeminiSettings({ quietBrowser: false });
+    expect(geminiUsesQuietBrowser()).toBe(false);
+    queueGeminiFill(url);
+    sweep(Date.now() + QUIET_START_EVERY_MS + 1000);
+    expect(opened).toHaveLength(1);
+    expect(started).toEqual([]);
+    resetGeminiForTests();
+    configureGemini({ changed: () => undefined, openCustomApps: () => opened.push(1) });
+    saveGeminiSettings({ quietBrowser: true });
+    expect(geminiUsesQuietBrowser()).toBe(false);
+    expect(geminiStatus().quietAvailable).toBe(false);
+  });
+});
+

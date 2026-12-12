@@ -245,6 +245,8 @@ var CLF_GEMINI_DOM = (() => {
 
   /** Why the last selectMode failed: 'picker' (did not open), 'missing' (no such option), 'disabled' or 'upsell'. */
   let modeFailure = null;
+  /** What a disabled option said instead of its model ("Limit resets Nov 30, 9:22 PM"), or null. */
+  let modeNote = null;
 
   /**
    * Select a mode by its stable data-mode-id. Refuses an upsell option at once. Right after a new
@@ -255,6 +257,7 @@ var CLF_GEMINI_DOM = (() => {
   async function selectMode(modeId, current = () => true, ms = 20_000) {
     if (!modeId) return true;
     modeFailure = null;
+    modeNote = null;
     for (const end = Date.now() + ms; current(); await sleep(1500)) {
       if (await openPicker(current)) {
         const node = [...document.querySelectorAll(MODE_OPTION)].find(n => n.getAttribute('data-mode-id') === modeId);
@@ -270,6 +273,7 @@ var CLF_GEMINI_DOM = (() => {
           return true;
         }
         modeFailure = !option ? 'missing' : option.reason === 'requires-upgrade' ? 'upsell' : 'disabled';
+        modeNote = option?.note ?? null;
         await closeMenus();
         if (modeFailure === 'upsell') return false;
       } else modeFailure = 'picker';
@@ -771,7 +775,7 @@ var CLF_GEMINI_DOM = (() => {
 
   return {
     conversationId, composer, onChatPage, sendButton, stopButton, generating, signInState, account,
-    selectedModeLabel, readOpenModes, readOpenThinkingLevels, inspectModes, selectMode, modeFailure: () => modeFailure,
+    selectedModeLabel, readOpenModes, readOpenThinkingLevels, inspectModes, selectMode, modeFailure: () => modeFailure, modeNote: () => modeNote,
     selectThinkingLevel, insertPrompt, composerText, mentionOptions, mentionConnector, appendPrompt,
     send, stopGeneration, turns, errors, sleep,
     localized, snapshot, parseOption,

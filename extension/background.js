@@ -354,8 +354,9 @@ function load() {
 }
 
 async function loadOnce() {
-  const stored = await chrome.storage.local.get(['port', 'token', 'disconnected', 'deferredRevivals', 'commandAckOutbox', 'inputOpenings', 'desktopInputTabs', 'stopOpenings', 'browserId', 'connectorNames', 'ownCoreApp', 'connectorApps', 'backgroundPlacement']);
+  const stored = await chrome.storage.local.get(['port', 'token', 'disconnected', 'deferredRevivals', 'commandAckOutbox', 'inputOpenings', 'desktopInputTabs', 'stopOpenings', 'browserId', 'connectorNames', 'ownCoreApp', 'connectorApps', 'backgroundPlacement', 'quietGemini']);
   port = typeof stored.port === 'number' ? stored.port : null;
+  quietGemini = quietGemini || stored.quietGemini === true;
   connectorNames = cleanConnectorNames(stored.connectorNames);
   setBackgroundPlacement(stored.backgroundPlacement);
   ownCoreApp = cleanOwnCoreApp(stored.ownCoreApp);
@@ -1126,6 +1127,17 @@ async function hello(candidate) {
  */
 let workerStampValue = '';
 let browserId = '';
+/**
+ * This copy runs in the app's own quiet Edge window for Gemini (src/main/gemini-browser.ts): its first
+ * page carried QUIET_MARK. It then tells the app so, and never brings its window to the front.
+ */
+const QUIET_MARK = 'gwc-quiet=1';
+let quietGemini = false;
+function noteQuietMark(url) {
+  if (quietGemini || typeof url !== 'string' || !url.startsWith('https://gemini.google.com/') || !url.includes(QUIET_MARK)) return;
+  quietGemini = true;
+  void chrome.storage.local.set({ quietGemini: true }).catch(() => undefined);
+}
 const workerStampReady = (async () => {
   try {
     const stamped = await (await fetch(chrome.runtime.getURL('build-stamp.txt'))).text();
@@ -1149,7 +1161,7 @@ function versionHeaders() {
     ...(workerStampValue ? { 'x-extension-build': workerStampValue } : {}),
     ...(browserId ? { 'x-extension-browser': browserId } : {}),
     // The app tells the person's own browser apart from the CoS browser's copy of this extension.
-    'x-extension-host': globalThis.__cosBrowserWorker ? 'cos' : 'browser',
+    'x-extension-host': globalThis.__cosBrowserWorker ? 'cos' : quietGemini ? 'quiet' : 'browser',
     // Firefox updates its add-on itself; the app neither offers its folder nor asks for a reload.
     ...(typeof chrome.runtime.getBrowserInfo === 'function' ? { 'x-extension-engine': 'gecko' } : {})
   };
@@ -2199,6 +2211,8 @@ async function focusTab(tabOrId) {
   if (!Number.isInteger(tab?.id)) return null;
   const shown = tab.active === true ? tab : await chrome.tabs.update(tab.id, { active: true });
   const windowId = shown?.windowId ?? tab.windowId;
+  // The quiet window draws while covered: its tab only needs to be the shown one, never the window in front.
+  if (quietGemini) return shown;
   if (typeof chrome.windows?.update !== 'function' || !Number.isInteger(windowId)) return shown;
   const window = await chrome.windows.get(windowId).catch(() => null);
   await chrome.windows.update(windowId, window?.state === 'minimized' ? { state: 'normal', focused: true } : { focused: true });
@@ -5906,6 +5920,7 @@ chrome.tabs.onRemoved.addListener((id) => {
 // emits loading+URL for history.replaceState; only its exact document can prove that route.
 chrome.tabs.onUpdated.addListener((id, changeInfo, tab) => {
   if (!changeInfo) return;
+  noteQuietMark(changeInfo.url || tab?.pendingUrl || tab?.url);
   noteGeminiLifecycle(id, changeInfo, tab);
   const documentId = tabDocuments[String(id)];
   // Chrome's InjectionResult owns document identity. Reading the new location in
