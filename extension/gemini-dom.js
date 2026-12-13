@@ -385,6 +385,60 @@ var CLF_GEMINI_DOM = (() => {
     return ok && text(box).length > before;
   }
 
+  const PREVIEW = 'uploader-file-preview';
+  const UPLOADING = '[role="progressbar"], .gem-attachment-content.loading';
+  let attachFailure = null;
+  const previews = () => safe(() => [...document.querySelectorAll(PREVIEW)], []);
+  /** Gemini's own hidden upload fields (seen 2026-12-13): one takes images and videos, the one beside it documents. */
+  function uploadInputs() {
+    const inputs = safe(() => [...document.querySelectorAll('input[type="file"]')].filter(input => !input.disabled), []);
+    const media = inputs.find(input => /(^|,)\s*image\/\*/.test(input.accept)) || null;
+    const others = inputs.filter(input => input !== media && !/image\/\*/.test(input.accept));
+    return { media, docs: others.find(input => media && input.parentElement === media.parentElement) || others[0] || null };
+  }
+  function toFile(file) {
+    const raw = atob(file.base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+    return new File([bytes], file.name, { type: file.mimeType });
+  }
+
+  /**
+   * Attach files the way Gemini's upload menu does: through its hidden file fields (images and videos
+   * in one, documents in the other), replacing any attachment already in the composer. True once a
+   * preview chip shows for each and none is still uploading; attachFailure() says why when not.
+   */
+  async function attachFiles(files, ms = 120_000) {
+    attachFailure = null;
+    if (!files?.length) return true;
+    for (const button of previews().flatMap(preview => [...preview.querySelectorAll('button[aria-label="Remove attachment"]')])) button.click();
+    if (!(await until(() => previews().length === 0, 5000))) { attachFailure = 'old-attachments'; return false; }
+    let inputs = uploadInputs();
+    if (!inputs.media) {
+      // Gemini may create its fields only once its upload menu was opened.
+      const menu = safe(() => [...document.querySelectorAll('button[aria-label]')].find(button => visible(button) && /^(upload|open upload)/i.test(button.getAttribute('aria-label'))), null);
+      if (menu) { menu.click(); inputs = await until(() => (uploadInputs().media ? uploadInputs() : null), 3000) || uploadInputs(); await closeMenus(); }
+    }
+    let made;
+    try { made = files.map(file => ({ file: toFile(file), media: /^(image|video)\//.test(file.mimeType) })); }
+    catch { attachFailure = 'unreadable'; return false; }
+    for (const media of [true, false]) {
+      const group = made.filter(entry => entry.media === media).map(entry => entry.file);
+      if (!group.length) continue;
+      const input = media ? inputs.media : inputs.docs;
+      if (!input) { attachFailure = media ? 'no-image-field' : 'no-file-field'; return false; }
+      try {
+        const transfer = new DataTransfer();
+        for (const file of group) transfer.items.add(file);
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      } catch { attachFailure = 'field-refused'; return false; }
+    }
+    if (!(await until(() => previews().length >= files.length, 20_000))) { attachFailure = `shown ${previews().length} of ${files.length}`; return false; }
+    if (!(await until(() => !previews().some(preview => preview.querySelector(UPLOADING)), ms))) { attachFailure = 'still-uploading'; return false; }
+    return true;
+  }
+
   /** Click Send once it is enabled; true when Gemini took the message (Stop appears or the composer empties). */
   async function send({ acceptanceTimeoutMs = 8000, stillCurrent = () => true } = {}) {
     const deadline = Date.now() + acceptanceTimeoutMs;
@@ -776,7 +830,7 @@ var CLF_GEMINI_DOM = (() => {
   return {
     conversationId, composer, onChatPage, sendButton, stopButton, generating, signInState, account,
     selectedModeLabel, readOpenModes, readOpenThinkingLevels, inspectModes, selectMode, modeFailure: () => modeFailure, modeNote: () => modeNote,
-    selectThinkingLevel, insertPrompt, composerText, mentionOptions, mentionConnector, appendPrompt,
+    selectThinkingLevel, insertPrompt, composerText, mentionOptions, mentionConnector, appendPrompt, attachFiles, attachFailure: () => attachFailure,
     send, stopGeneration, turns, errors, sleep,
     localized, snapshot, parseOption,
     onCustomApps, customAppCard, customAppCards, settledList, readCustomAppUrl, backToList, detailsMoreOptions, fillCreateForm, highlight, waitFor, visibleCreate, deleteCustomApp, connectStep, saveStep, allowAllActions,

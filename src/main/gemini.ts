@@ -17,7 +17,7 @@ import { readDurable, writeDurableSoon } from './durable.js';
 import { logInfo, logWarn } from './logger.js';
 import { recordChatObservations, type ChatObservation } from './session/recorder.js';
 import { GEMINI_NATIVE_ID, PROVIDERS, geminiConversationKey } from '../shared/providers.js';
-import { GEMINI_ERRORS, geminiUrlFingerprint, type GeminiCommandSummary, type GeminiMode, type GeminiStatus, type GeminiThinkingLevel } from '../shared/gemini.js';
+import { GEMINI_ERRORS, GEMINI_MAX_FILES, GEMINI_MAX_FILE_BYTES, GEMINI_MAX_TOTAL_BYTES, GEMINI_TUNNEL_WAIT_MS, geminiUrlFingerprint, type GeminiFile, type GeminiCommandSummary, type GeminiMode, type GeminiStatus, type GeminiThinkingLevel } from '../shared/gemini.js';
 
 export const PAGE_LIVE_MS = 60_000;
 const QUEUE_MS = 3 * 60_000;
@@ -54,6 +54,8 @@ interface Command {
   kind: Kind;
   stage: Stage;
   prompt: string | null;
+  /** send: files to attach in Gemini, kept only until Gemini has the message. */
+  files?: GeminiFile[];
   modeId: string | null;
   thinkingLevel: string | null;
   connector: string | null;
@@ -185,7 +187,7 @@ export const QUIET_SHOW_EVERY_MS = 10 * 60_000;
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 
 export function configureGemini(options: { changed: () => void; openCustomApps?: () => unknown; probeAddress?: (url: string) => unknown; quietBrowser?: { start(): unknown; show(): unknown; hide(): unknown } }): void {
-  changed = options.changed;
+  changed = () => { persistInflightWhenChanged(); options.changed(); };
   if (options.quietBrowser) quietBrowser = options.quietBrowser;
   if (options.openCustomApps) openCustomApps = options.openCustomApps;
   if (options.probeAddress) probeAddress = options.probeAddress;
@@ -196,13 +198,44 @@ export async function restoreGemini(): Promise<void> {
   const saved = z.object({
     settings: settingsSchema.catch(settings),
     catalog: z.object({ modes: z.array(modeSchema).max(20), thinkingLevels: z.array(levelSchema).max(8), observedAt: z.number().positive() }).nullable().catch(null),
+    inflight: z.array(z.unknown()).max(MAX_COMMANDS).catch([]).optional(),
   }).safeParse(await readDurable('gemini'));
   if (!saved.success) return;
   settings = saved.data.settings;
   catalog = saved.data.catalog;
+  // A send on its way when the app quit is followed again: its page (still open) reports it as running.
+  const now = Date.now();
+  for (const raw of saved.data.inflight ?? []) {
+    const parsed = restoredSchema.safeParse(raw);
+    if (!parsed.success || now - parsed.data.createdAt > RESTORE_MAX_AGE_MS || commands.some(c => c.id === parsed.data.id)) continue;
+    commands.push({
+      error: null, answerChars: null, url: null, app: 'core', outcome: null, ...parsed.data,
+      kind: 'send', updatedAt: now, approval: null, thoughts: [],
+    } as Command);
+    logInfo(`gemini: send ${parsed.data.id.slice(0, 8)} restored after a restart (${parsed.data.stage})`);
+  }
 }
 
-function persist(): void { writeDurableSoon('gemini', { settings, catalog }); }
+/** Sends not settled yet, without their files: a restart or an update keeps following them (2026-12-13). */
+const inflight = (): Command[] => commands.filter(c => c.kind === 'send' && !settled(c) && !c.files?.length);
+let inflightKey = '';
+function persist(): void {
+  writeDurableSoon('gemini', { settings, catalog, inflight: inflight().map(({ files: _files, approvalChoice: _choice, ...rest }) => rest) });
+}
+function persistInflightWhenChanged(): void {
+  const key = JSON.stringify(inflight().map(c => [c.id, c.stage, c.tab, c.conversationId, c.sessionId, c.watch ?? false]));
+  if (key !== inflightKey) { inflightKey = key; persist(); }
+}
+/** The longest a restored send may have been on its way; older ones were long given up. */
+const RESTORE_MAX_AGE_MS = 40 * 60_000;
+const restoredSchema = z.object({
+  id: z.string().uuid(), kind: z.literal('send'), stage: z.enum(['queued', 'claimed', 'sending', 'sent']),
+  prompt: z.string().max(MAX_PROMPT).nullable(), modeId: z.string().max(80).nullable(), thinkingLevel: z.string().max(20).nullable(),
+  connector: z.string().max(80).nullable(), conversationId: z.string().max(80).nullable(), tab: z.number().int().nonnegative().nullable(),
+  navigations: z.number().int().nonnegative(), createdAt: z.number().positive(), updatedAt: z.number().positive(), sentAt: z.number().positive().nullable(),
+  sessionId: z.string().max(200).nullable(), recoveryOf: z.string().uuid().optional(), recoveries: z.number().int().nonnegative().optional(),
+  watch: z.boolean().optional(), reload: z.boolean().optional(), preferTab: z.number().int().nonnegative().optional(), openPage: z.boolean(),
+}).passthrough();
 
 function livePages(now = Date.now()): Array<[number, Snapshot]> {
   const live: Array<[number, Snapshot]> = [];
@@ -215,6 +248,7 @@ function livePages(now = Date.now()): Array<[number, Snapshot]> {
 
 function finish(command: Command, stage: Stage, error: string | null = null): void {
   command.stage = stage;
+  delete command.files;
   command.error = error;
   command.updatedAt = Date.now();
   if (command.kind === 'inspect-modes' && stage === 'failed' && !NOT_A_READ_FAILURE.includes(error ?? '')) {
@@ -311,6 +345,7 @@ function wire(command: Command): Record<string, unknown> {
     id: command.id, kind: command.kind, prompt: command.prompt, modeId: command.modeId,
     thinkingLevel: command.thinkingLevel, connector: command.connector, conversationId: command.conversationId,
     ...(command.kind === 'fill-app' ? { url: command.url } : {}),
+    ...(command.kind === 'send' && command.files?.length ? { files: command.files } : {}),
     ...(command.reload ? { reload: true } : {}),
     ...(command.watch ? { watch: true } : {}),
     // Only this app's own approvals, never another app's Gemini asks about.
@@ -462,6 +497,7 @@ export async function completeGeminiCommand(body: unknown, now = Date.now()): Pr
     if (command.stage !== 'sending' && !(result.watch && command.stage === 'claimed')) return { ok: false };
     if (result.watch) command.watch = true;
     command.stage = 'sent'; command.sentAt = now;
+    delete command.files; // Gemini has them; a recovery or a followed reply never attaches them again.
     command.conversationId = result.conversationId ?? command.conversationId;
     changed();
     return { ok: true };
@@ -611,15 +647,24 @@ export interface GeminiSendRequest {
   conversation?: string | null;
   /** @-mention this connected app (defaults to the configured connector name; null for none). */
   connector?: string | null;
+  /** Files Gemini's page attaches to the message (ipc.ts reads them from the composer's attachments). */
+  files?: GeminiFile[];
 }
 
+const base64Chars = (bytes: number) => Math.ceil(bytes / 3) * 4;
 const sendSchema = z.object({
-  prompt: z.string().trim().min(1).max(MAX_PROMPT),
+  prompt: z.string().trim().max(MAX_PROMPT),
+  files: z.array(z.object({
+    name: z.string().min(1).max(255),
+    mimeType: z.string().max(120).regex(/^[\w.+-]+\/[\w.+-]+$/),
+    base64: z.string().min(4).max(base64Chars(GEMINI_MAX_FILE_BYTES)).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  }).strict()).max(GEMINI_MAX_FILES).optional(),
   modeId: z.string().max(80).regex(/^[A-Za-z0-9_-]+$/).nullable().optional(),
   thinkingLevel: z.string().max(20).nullable().optional(),
   conversation: z.string().max(80).nullable().optional(),
   connector: z.string().trim().max(80).nullable().optional(),
-});
+}).refine(request => request.prompt.length > 0 || !!request.files?.length)
+  .refine(request => (request.files ?? []).reduce((sum, file) => sum + file.base64.length, 0) <= base64Chars(GEMINI_MAX_TOTAL_BYTES));
 
 /** The app's name in Gemini when none is set (the name "Add it in Gemini for me" looks for). */
 export const GEMINI_CORE_NAME = 'Gem Web Code Core';
@@ -666,6 +711,7 @@ export function queueGeminiSend(input: GeminiSendRequest): { ok: true; id: strin
     thinkingLevel: levelFor(mode ?? null, wanted ?? null),
     connector: request.connector === undefined ? defaultConnector() : request.connector || null,
     conversationId,
+    ...(request.files?.length ? { files: request.files } : {}),
   });
   return { ok: true, id: command.id };
 }
@@ -724,7 +770,7 @@ let probing = false;
 export const REACH_OK_MS = 5 * 60_000;
 export const REACH_RETRY_MS = 30_000;
 /** How long after an address change a send waits for the tunnel to answer from outside. */
-export const TUNNEL_WAIT_MS = 5 * 60_000;
+export const TUNNEL_WAIT_MS = GEMINI_TUNNEL_WAIT_MS;
 
 /** Asks the address from outside once it was given to Gemini: again every REACH_OK_MS, or REACH_RETRY_MS after a failure. */
 function checkReach(url: string, urlHash: string, now: number): void {
@@ -945,7 +991,7 @@ export function geminiStatus(now = Date.now()): GeminiStatus {
 }
 
 export function resetGeminiForTests(): void {
-  quietBrowser = null; quietStartedAt = -Infinity; quietShownAt = -Infinity; quietAwaitingSignIn = false; pages.clear(); commands = []; catalog = null; modesFailure = null; autoFills.core = null; autoFills.plugins = null; followedUrl = null; followedPluginsUrl = null; address = null; reach = null; probing = false;
+  quietBrowser = null; quietStartedAt = -Infinity; quietShownAt = -Infinity; quietAwaitingSignIn = false; inflightKey = ''; pages.clear(); commands = []; catalog = null; modesFailure = null; autoFills.core = null; autoFills.plugins = null; followedUrl = null; followedPluginsUrl = null; address = null; reach = null; probing = false;
   probeAddress = () => false;
   settings = { ...NO_SETTINGS };
   changed = () => {};

@@ -13,7 +13,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { closeSync, openSync, readFileSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ConnectionState, TunnelHealth, TunnelSettings } from '../../shared/types.js';
 import { childEnv, terminateProcessTree } from '../exec.js';
@@ -24,6 +24,7 @@ import { locateBinary } from './locate.js';
 import { proxyEnvironment, proxyForLog } from './proxy.js';
 import { noteTunnelClientConnected } from './route-settle.js';
 import { createTunnelWorkDir } from './workdir.js';
+import { freeLoopbackPort, keepQuickTunnelSupported, keptBinary, noteKeptQuickTunnel, quickTunnelHost, type KeptQuickTunnel } from './kept-quick-tunnel.js';
 
 type ProxyResolver = (url: string) => Promise<string>;
 let resolveSystemProxy: ProxyResolver | null = null;
@@ -87,11 +88,18 @@ export interface TunnelStartOptions {
    * tunnel. Its public hostname and the local address it serves are set in Cloudflare's dashboard.
    */
   named?: { host: string; token: string };
+  /**
+   * cloudflared quick tunnel only: may outlive the app (kept-quick-tunnel.ts). `file` notes it at
+   * quit, `binDir` holds the copy it runs from, `adopt` is the last run's, taken over instead of a new one.
+   */
+  keep?: { file: string; binDir: string; adopt?: KeptQuickTunnel | null };
   report: (report: TunnelReport) => void;
 }
 
 export interface TunnelHandle {
   stop: () => Promise<void>;
+  /** Leaves the tunnel running for the next start to take over (quit, restart, update); stops it when it cannot. */
+  release?: () => Promise<void>;
   /** Loopback base URL of the client's own health/metrics server, when it has one. */
   healthBase?: () => string | null;
 }
@@ -833,12 +841,18 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
   await fs.writeFile(configFile, '# Gem Web Code quick tunnel: deliberately no named tunnel or ingress.\nno-autoupdate: true\n', 'utf8');
 
   const named = opts.named ?? null;
-  const args = named
+  const keep = !named && opts.keep && keepQuickTunnelSupported() ? opts.keep : null;
+  const launchBinary = keep ? await keptBinary(binary, keep.binDir) : binary;
+  // A kept tunnel's metrics name its address, so the next start can check it is still that one.
+  let metrics: string | null = null;
+  let host: string | null = null;
+  const args = (): string[] => named
     // The token goes in the environment, not the command line other programs can read.
     ? ['tunnel', '--no-autoupdate', '--config', configFile, 'run']
     : [
       'tunnel',
       '--no-autoupdate',
+      ...(metrics ? ['--metrics', metrics] : []),
       '--config',
       configFile,
       '--url',
@@ -854,13 +868,24 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
   let startupTimer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retries = 0;
+  let adopted: KeptQuickTunnel | null = keep?.adopt?.origin === origin ? keep.adopt : null;
+  let tail: ReturnType<typeof setInterval> | null = null;
+  let adoptTimer: ReturnType<typeof setInterval> | null = null;
 
-  const launch = (): void => {
+  const launch = async (): Promise<void> => {
     opts.report({ state: 'connecting-tunnel', detail: 'Starting cloudflared…' });
-    const proc = spawn(binary, args, {
+    if (keep) metrics = `127.0.0.1:${await freeLoopbackPort().catch(() => 0)}`;
+    if (metrics?.endsWith(':0')) metrics = null;
+    if (stopped) return;
+    // A kept tunnel writes to a file: cloudflared quits once the pipes of an app that quit close (live 2026-12-13).
+    const logFile = keep ? path.join(path.dirname(keep.file), 'quick-tunnel.log') : null;
+    let logFd: number | null = null;
+    try { if (logFile) logFd = openSync(logFile, 'w'); } catch { logFd = null; }
+    const proc = spawn(launchBinary, args(), {
       windowsHide: true,
-      detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
+      // Not detached, Node puts a Windows child in a job object that ends it with the app (live 2026-12-13).
+      detached: keep !== null || process.platform !== 'win32',
+      stdio: logFd !== null ? ['ignore', logFd, logFd] : ['ignore', 'pipe', 'pipe'],
       // Tunnel providers need the ordinary OS environment, never credentials inherited
       // from a terminal that happened to launch Electron.
       env: childEnv(named ? { TUNNEL_TOKEN: named.token } : undefined)
@@ -876,6 +901,7 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
       if (match && !settled) {
         settled = true;
         if (startupTimer) clearTimeout(startupTimer);
+        host = named ? null : new URL(match[0]!).hostname.toLowerCase();
         const publicUrl = `${match[0]}${local.pathname}`;
         logInfo('quick tunnel connected');
         markStartup('tunnel');
@@ -895,9 +921,25 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
 
     proc.stdout?.on('data', lineReader(handleLine));
     proc.stderr?.on('data', lineReader(handleLine));
+    if (logFd !== null && logFile) {
+      closeSync(logFd);
+      // Read as it grows; the same lines as from a pipe. Stops with the tunnel, its release or its exit.
+      const feed = lineReader(handleLine);
+      let offset = 0;
+      tail = setInterval(() => {
+        if (stopped || child !== proc) { clearInterval(tail!); return; }
+        try {
+          const all = readFileSync(logFile);
+          if (all.length > offset) { feed(all.subarray(offset)); offset = all.length; }
+        } catch { /* not written yet */ }
+      }, 250);
+      tail.unref?.();
+    }
 
     proc.on('exit', (code) => {
       if (stopped || child !== proc) return;
+      if (tail) { clearInterval(tail); tail = null; }
+      if (logFile) { try { const rest = readFileSync(logFile, 'utf8'); for (const line of rest.split(/\r?\n/)) if (line.trim() && /\berr\b|\berror\b|\bfatal\b|\bfailed\b/i.test(line)) lastError = line.slice(0, 400); } catch { /* none */ } }
       if (startupTimer) clearTimeout(startupTimer);
       const reason = lastError || `cloudflared stopped (exit ${code}).`;
       // Cloudflare refuses new quick tunnels for a while after many were asked for (HTTP 429), and
@@ -908,7 +950,7 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
         const wait = QUICK_TUNNEL_RETRY_MS * 2 ** (retries - 1);
         logWarn(`cloudflared exited before connecting (${reason}); trying again in ${wait / 1000}s`);
         opts.report({ state: 'connecting-tunnel', detail: `${reason} Trying again in ${wait / 1000}s (try ${retries + 1} of ${QUICK_TUNNEL_RETRIES + 1})…` });
-        retryTimer = setTimeout(() => { retryTimer = null; if (!stopped) launch(); }, wait);
+        retryTimer = setTimeout(() => { retryTimer = null; if (!stopped) void launch(); }, wait);
         retryTimer.unref?.();
         return;
       }
@@ -932,14 +974,62 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
     startupTimer.unref?.();
   };
 
-  launch();
+  /** The last run's tunnel, taken over: same address. Checked every 20 s; one gone is replaced by a new one. */
+  const adopt = (kept: KeptQuickTunnel): void => {
+    logInfo('quick tunnel connected (kept from the last run: same address)');
+    markStartup('tunnel');
+    opts.report({
+      state: 'connected',
+      detail: 'Connected. Paste the URL below into ChatGPT or Gemini as a custom connector.',
+      publicUrl: `https://${kept.host}${local.pathname}`
+    });
+    let misses = 0;
+    adoptTimer = setInterval(() => {
+      void quickTunnelHost(kept.metrics).then(answer => {
+        if (stopped || adopted !== kept) return;
+        misses = answer === kept.host ? 0 : misses + 1;
+        if (misses < 2) return;
+        logWarn('quick tunnel kept from the last run stopped answering; starting a new one');
+        if (adoptTimer) clearInterval(adoptTimer);
+        adopted = null;
+        void terminateProcessTree(kept.pid).catch(() => {});
+        void launch();
+      });
+    }, 20_000);
+    adoptTimer.unref?.();
+  };
+
+  if (adopted) adopt(adopted); else void launch();
+  const stop = async (): Promise<void> => {
+    stopped = true;
+    if (tail) clearInterval(tail);
+    if (startupTimer) clearTimeout(startupTimer);
+    if (retryTimer) clearTimeout(retryTimer);
+    if (adoptTimer) clearInterval(adoptTimer);
+    if (adopted) await terminateProcessTree(adopted.pid).catch(() => {});
+    await stopTree(child);
+    if (keep) await fs.rm(keep.file, { force: true }).catch(() => {});
+    await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  };
   return {
-    stop: async () => {
-      stopped = true;
-      if (startupTimer) clearTimeout(startupTimer);
-      if (retryTimer) clearTimeout(retryTimer);
-      await stopTree(child);
-      await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
-    }
+    stop,
+    ...(keep ? {
+      release: async () => {
+        const proc = child;
+        const kept = adopted ?? (proc?.pid !== undefined && !exited(proc) && host && metrics
+          ? { pid: proc.pid, host, origin, metrics, at: Date.now() } : null);
+        if (!kept) return stop();
+        stopped = true;
+        if (tail) clearInterval(tail);
+        if (startupTimer) clearTimeout(startupTimer);
+        if (retryTimer) clearTimeout(retryTimer);
+        if (adoptTimer) clearInterval(adoptTimer);
+        try { await noteKeptQuickTunnel(keep.file, { ...kept, at: Date.now() }); } catch { return stop(); }
+        // It writes to its log file, not to this app's pipes, so it keeps serving after the app quits.
+        proc?.unref();
+        logInfo('quick tunnel left running for the next start (same address)');
+        await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+      }
+    } : {})
   };
 }

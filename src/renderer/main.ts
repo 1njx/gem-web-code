@@ -41,7 +41,7 @@ import { collectSettings, initSettingsSearch, searchSettings } from './settings-
 import { resolveSettingsTab } from './settings-tabs.js';
 import { geminiStatusNow, initGemini, paintGeminiConnector } from './gemini.js';
 import { mountSetupAuto } from './setup-auto.js';
-import { GEMINI_ERRORS } from '../shared/gemini.js';
+import { GEMINI_ERRORS, GEMINI_TUNNEL_WAIT_MS } from '../shared/gemini.js';
 import { matchesWords } from './palette.js';
 import type { AppearanceSettings, ThemeChoice } from '../shared/appearance.js';
 import type { BrowserBridgePort } from '../shared/browser-bridge.js';
@@ -2516,7 +2516,7 @@ function paintClock(): void {
   browserRow.dataset.tone = bridge.present ? 'ok' : bridge.paired ? 'wait' : 'bad';
   ui(connectorRow, 'title', () => core?.lastRequestAt ? t("Reached {0}", [ago(core.lastRequestAt)]) : $('connectionPopoverConnector').textContent ?? '');
   ui(browserRow, 'title', () => bridge.lastSeenAt ? t("Seen {0}", [ago(bridge.lastSeenAt)]) : $('connectionPopoverBrowser').textContent ?? '');
-  paintGeminiRows(status.surfaces);
+  paintGeminiRows(status.surfaces, status.state === 'starting-server' || status.state === 'connecting-tunnel');
   paintConnectionLoading(connected);
   ui($('connectionPopoverTitle'), 'title', () => disconnecting ? t('Closing connection…') : status.handshakeAt !== null ? t("verified {0}", [ago(status.handshakeAt)]) : t("no handshake yet"));
 
@@ -2531,15 +2531,19 @@ function paintClock(): void {
  * Gemini's rows in the connection popover: a Gemini page reporting to the extension, then each of
  * this app's custom apps there. "Reached" means Gemini called it at this address.
  */
-function paintGeminiRows(surfaces: AppState['status']['surfaces']): void {
+function paintGeminiRows(surfaces: AppState['status']['surfaces'], connecting = false): void {
   const gemini = geminiStatusNow();
   const set = (id: string, tone: 'ok' | 'wait' | 'bad' | 'off', text: () => string): void => {
+    // While the app connects, nothing is broken yet: a row not up is still coming.
+    if (connecting && tone === 'bad') { tone = 'wait'; text = () => t('Connecting'); }
     const label = $(id);
     ui(label, 'textContent', text);
     label.parentElement!.dataset.tone = tone;
     ui(label.parentElement!, 'title', text);
   };
-  const page = !gemini || !gemini.pages ? ['bad', () => t('Not connected')] as const
+  // No page yet while Gemini has work queued or the address is new: its window is on the way.
+  const opening = !!gemini && (gemini.commands.some(c => !SETTLED_GEMINI_STAGES.includes(c.stage)) || newAddress(gemini));
+  const page = !gemini || !gemini.pages ? (opening ? ['wait', () => t('Opening Gemini')] as const : ['bad', () => t('Not connected')] as const)
     : gemini.signIn === 'signed-in' ? ['ok', () => t('Connected')] as const : ['wait', () => t('Signed out')] as const;
   set('connectionPopoverGemini', page[0], page[1]);
   const apps = geminiApps(surfaces);
@@ -2549,18 +2553,23 @@ function paintGeminiRows(surfaces: AppState['status']['surfaces']): void {
 
 type RowState = ['ok' | 'wait' | 'bad' | 'off', () => string];
 
+const SETTLED_GEMINI_STAGES: string[] = ['completed', 'failed', 'cancelled', 'unknown'];
+/** A new quick tunnel address takes a minute or two to answer from outside; the app waits for it. */
+const newAddress = (gemini: NonNullable<ReturnType<typeof geminiStatusNow>>): boolean =>
+  !!gemini.address && Date.now() - gemini.address.since < GEMINI_TUNNEL_WAIT_MS;
+
 /** Each of this app's custom apps in Gemini: added, being re-added, reachable, reached. */
 function geminiApps(surfaces: AppState['status']['surfaces']): { core: RowState; plugins: RowState } {
   const gemini = geminiStatusNow();
   const app = (given: string | null | undefined, filling: boolean, reached: boolean, reachable: boolean): RowState =>
     filling ? ['wait', () => t('Re-adding')]
       : !given ? ['off', () => t('Not added')]
-        : !reachable ? ['bad', () => t('Not reachable')]
+        : !reachable ? (gemini && newAddress(gemini) ? ['wait', () => t('Waiting for the new address')] : ['bad', () => t('Not reachable')])
           : reached ? ['ok', () => t('Reached')] : ['wait', () => t('waiting')];
   const settings = gemini?.settings;
   const sameAddress = !!gemini?.address && gemini.address.urlHash === settings?.givenUrlHash;
   const reachable = !gemini?.reach || gemini.reach.ok;
-  const fill = (id: string | undefined) => !!id && !!gemini?.commands.some(c => c.id === id && !['completed', 'failed', 'cancelled', 'unknown'].includes(c.stage));
+  const fill = (id: string | undefined) => !!id && !!gemini?.commands.some(c => c.id === id && !SETTLED_GEMINI_STAGES.includes(c.stage));
   const pluginsSurface = surfaces.find(surface => surface.id === 'plugins');
   return {
     core: app(settings?.givenUrlHash, fill(gemini?.autoFill?.id), sameAddress && !!gemini?.toolsListedAt, reachable),

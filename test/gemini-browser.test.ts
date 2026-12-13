@@ -34,3 +34,16 @@ describe('quiet profile extension check', () => {
     expect(await quietExtensionOff(profile, ext)).toBe(false);
   });
 });
+
+describe("a Gemini message's files", () => {
+  it('reads images held as data URLs, and refuses unreadable or oversized ones with their codes', async () => {
+    const { readGeminiFilesFrom } = await import('../src/main/session/input-attachments.js');
+    const png = Buffer.from('PNGDATA').toString('base64');
+    expect(await readGeminiFilesFrom(undefined, [{ name: 'red.png', dataUrl: `data:image/png;base64,${png}` }]))
+      .toEqual([{ name: 'red.png', mimeType: 'image/png', base64: png }]);
+    await expect(readGeminiFilesFrom(undefined, [{ name: 'x', dataUrl: 'https://example.com/x.png' }])).rejects.toThrow('files-unreadable');
+    await expect(readGeminiFilesFrom([{ id: 'nope' }], undefined)).rejects.toThrow('files-unreadable');
+    const big = 'A'.repeat(Math.ceil(21 * 1024 * 1024 / 3) * 4);
+    await expect(readGeminiFilesFrom(undefined, [{ name: 'big.png', dataUrl: `data:image/png;base64,${big}` }])).rejects.toThrow('files-too-big');
+  });
+});

@@ -53,7 +53,8 @@ vi.mock('../src/main/computer/index.js', () => ({ prewarmComputerHelper: mocks.p
 
 vi.mock('../src/main/config.js', () => ({
   getConfig: () => mocks.config,
-  effectiveCapabilities: () => mocks.caps
+  effectiveCapabilities: () => mocks.caps,
+  appDataDir: () => ''
 }));
 
 vi.mock('../src/main/logger.js', () => ({ logError: vi.fn(), logInfo: vi.fn(), logWarn: vi.fn() }));
@@ -86,7 +87,8 @@ vi.mock('../src/main/mcp/persistent-paths.js', () => ({
   loadSurfaceTokens: vi.fn(async () => paths.kept),
   loadKeptPort: vi.fn(async () => paths.port),
   rememberSurfaceTokens: vi.fn(async (urls: unknown) => { paths.remembered.push(urls); return true; }),
-  forgetSurfaceTokens: vi.fn(async () => undefined)
+  forgetSurfaceTokens: vi.fn(async () => undefined),
+  surfaceTokenOf: () => null
 }));
 vi.mock('../src/main/secrets.js', () => ({
   getSecret: vi.fn(async () => {

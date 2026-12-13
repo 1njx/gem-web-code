@@ -5,7 +5,8 @@ import { z } from 'zod';
 import sharp from 'sharp';
 import { sessionsRoot } from './store.js';
 import { logInfo } from '../logger.js';
-import type { InputAttachment } from '../../shared/input.js';
+import type { InputAttachment, InputImage } from '../../shared/input.js';
+import { GEMINI_MAX_FILE_BYTES, GEMINI_MAX_FILES, GEMINI_MAX_TOTAL_BYTES, type GeminiFile } from '../../shared/gemini.js';
 import { injectableAttachments, MAX_INPUT_IMAGES } from '../../shared/input.js';
 import { normalizeInputImage } from './input-images.js';
 
@@ -119,8 +120,43 @@ export function normalizeInputAttachments(attachments: InputAttachment[]) {
   staging = next.catch(() => undefined);
   return next;
 }
-async function readImageBytes(attachment: InputAttachment): Promise<Buffer> {
-  if (attachment.size > 12 * 1024 * 1024) throw new Error('Images for injection must be 12 MB or smaller');
+/** GEMINI_ERRORS codes, translated where the window maps them (renderer gemini.ts), not as thrown text. */
+const FILES_TOO_BIG = 'files-too-big', FILES_UNREADABLE = 'files-unreadable';
+/**
+ * A Gemini message's files, read whole for Gemini's page to attach (gemini-dom.js attachFiles):
+ * staged files after the same check as any send, and images already held as data URLs.
+ */
+export function readGeminiFiles(attachments: InputAttachment[], images: InputImage[] = []): Promise<GeminiFile[]> {
+  const next = staging.then(async () => {
+    const inline = images.map(image => {
+      const [, mimeType, base64] = /^data:([\w.+-]+\/[\w.+-]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(image.dataUrl) ?? [];
+      if (!mimeType || !base64) throw new Error(FILES_UNREADABLE);
+      return { name: image.name, mimeType, base64, bytes: Math.floor(base64.length * 3 / 4) };
+    });
+    const sizes = [...attachments.map(file => file.size), ...inline.map(file => file.bytes)];
+    if (sizes.length > GEMINI_MAX_FILES || sizes.some(size => size > GEMINI_MAX_FILE_BYTES) ||
+        sizes.reduce((sum, size) => sum + size, 0) > GEMINI_MAX_TOTAL_BYTES) throw new Error(FILES_TOO_BIG);
+    await validate(attachments);
+    const staged: GeminiFile[] = [];
+    for (const attachment of attachments) {
+      staged.push({ name: attachment.name, mimeType: attachment.mimeType, base64: (await readImageBytes(attachment, GEMINI_MAX_FILE_BYTES)).toString('base64') });
+    }
+    return [...staged, ...inline.map(({ name, mimeType, base64 }) => ({ name, mimeType, base64 }))];
+  });
+  staging = next.catch(() => undefined);
+  return next;
+}
+/** The composer's attachments and images as given over IPC, read for Gemini; throws only files-too-big or files-unreadable. */
+export async function readGeminiFilesFrom(attachments: unknown, images: unknown): Promise<GeminiFile[]> {
+  const given = z.object({ attachments: z.array(attachmentSchema).max(GEMINI_MAX_FILES).default([]),
+    images: z.array(z.object({ name: z.string().min(1).max(255), dataUrl: z.string().max(40 * 1024 * 1024) }).strict()).max(GEMINI_MAX_FILES).default([]) })
+    .safeParse({ attachments, images });
+  if (!given.success) throw new Error(FILES_UNREADABLE);
+  try { return await readGeminiFiles(given.data.attachments, given.data.images); }
+  catch (error) { throw new Error((error as Error).message === FILES_TOO_BIG ? FILES_TOO_BIG : FILES_UNREADABLE); }
+}
+async function readImageBytes(attachment: InputAttachment, limit = 12 * 1024 * 1024): Promise<Buffer> {
+  if (attachment.size > limit) throw new Error(`Files must be ${Math.round(limit / 1024 / 1024)} MB or smaller`);
   const handle = await fs.open(fileFor(attachment.id), 'r');
   try {
     if ((await handle.stat()).size !== attachment.size) throw new Error('Attachment changed; attach it again');

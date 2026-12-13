@@ -6,12 +6,14 @@
  * Optional tunnel failures stay on their own Settings cards and cannot fail Core.
  */
 
-import { loadKeptPort, loadSurfaceTokens, rememberSurfaceTokens } from './mcp/persistent-paths.js';
+import path from 'node:path';
+import { loadKeptPort, loadSurfaceTokens, rememberSurfaceTokens, surfaceTokenOf, type SurfaceTokens } from './mcp/persistent-paths.js';
+import { forgetKeptQuickTunnel, keepQuickTunnelSupported, readKeptQuickTunnel } from './tunnel/kept-quick-tunnel.js';
 import { connectorProof } from './connector-proof.js';
 import type { ConnectionState, ConnectionStatus, SurfaceStatus, TunnelSettings } from '../shared/types.js';
 import { requiresApprovedFilesystemRoot } from '../shared/capabilities.js';
 import { prewarmComputerHelper } from './computer/index.js';
-import { effectiveCapabilities, getConfig } from './config.js';
+import { appDataDir, effectiveCapabilities, getConfig } from './config.js';
 import { logError, logInfo, logWarn } from './logger.js';
 import { allowTunnelHost, lastRequestAt, startMcpServer, tunnelProbeHeaders, type McpEndpoint } from './mcp/server.js';
 import { lastToolCallAt } from './mcp/tools.js';
@@ -430,10 +432,17 @@ async function connectImpl(current: () => boolean = () => true): Promise<void> {
   const startupCurrent = () => !starting || current();
   try {
     setStatus({ state: 'starting-server', detail: 'Starting the local server…', publicUrl: null });
+    // A quick tunnel the last run left running keeps its address when this start listens where it
+    // forwards to, with the same path tokens (kept-quick-tunnel.ts). Anything else left running ends.
+    const keep = quickTunnelKeep(config.tunnel);
+    const keptFile = keptTunnelFile();
+    const adopt = keptFile ? await readKeptQuickTunnel(keptFile) : null;
+    if (keptFile && adopt && !keep) { await forgetKeptQuickTunnel(keptFile, adopt); }
+    const adoptable = keep ? adopt : null;
     // Opt-in stable URLs for a tunnel of the user's own (#924): the stored tokens, else fresh ones.
     const keepUrls = getConfig().mcp?.persistentUrls === true;
-    const kept = keepUrls ? await loadSurfaceTokens().catch(() => ({})) : {};
-    const keptPort = keepUrls ? await loadKeptPort().catch(() => null) : null;
+    const kept: SurfaceTokens = keepUrls || adoptable ? await loadSurfaceTokens().catch(() => ({})) : {};
+    const keptPort = adoptable ? Number(new URL(adoptable.origin).port) : keepUrls ? await loadKeptPort().catch(() => null) : null;
     const startedEndpoint = await startMcpServer(() => {
       const live = getConfig();
       return {
@@ -444,9 +453,13 @@ async function connectImpl(current: () => boolean = () => true): Promise<void> {
         privacyScreenshots: live.ui.privacyScreenshots
       };
     }, kept, keptPort ? { port: keptPort } : {});
-    if (keepUrls && !(await rememberSurfaceTokens(startedEndpoint.urls))) {
+    // A quick tunnel that may be kept needs this run's tokens and port at the next start too.
+    if ((keepUrls || keep) && !(await rememberSurfaceTokens(startedEndpoint.urls)) && keepUrls) {
       logWarn('connector URLs: secure storage is unavailable, so they change at the next start');
     }
+    const takeOver = adoptable && startedEndpoint.port === keptPort && !!kept.core &&
+      surfaceTokenOf(startedEndpoint.urls.core, 'core') === kept.core ? adoptable : null;
+    if (keep && adoptable && !takeOver) await forgetKeptQuickTunnel(keep.file, adoptable);
     if (shutdownRequested) {
       await startedEndpoint.stop({ forceAfterMs: 30_000 }).catch(() => {});
       return;
@@ -461,7 +474,7 @@ async function connectImpl(current: () => boolean = () => true): Promise<void> {
       await disconnectImpl();
       return;
     }
-    setStatus({ localUrl: endpoint.url, keptPortMoved: keptPort && endpoint.port !== keptPort ? { from: keptPort, to: endpoint.port } : null,
+    setStatus({ localUrl: endpoint.url, keptPortMoved: keepUrls && keptPort && endpoint.port !== keptPort ? { from: keptPort, to: endpoint.port } : null,
       surfaces: describeSurfaces() });
     if (desktopAutomationSupported() && (caps.screen || caps.control)) void prewarmComputerHelper();
     updateSurface('core', { state: 'starting', detail: 'Connecting…' });
@@ -479,6 +492,7 @@ async function connectImpl(current: () => boolean = () => true): Promise<void> {
       apiKey,
       discoveryHeaders: tunnelProbeHeaders(),
       label: 'core',
+      ...(keep ? { keep: { ...keep, adopt: takeOver } } : {}),
       report: (report) => {
         if (generation !== connectionGeneration || !startupCurrent()) return;
         setStatus({
@@ -613,6 +627,19 @@ async function startOptionalTunnel(
     logWarn(`${id} connector not published: ${message}`);
     updateSurface(id, { state: 'error', detail: message });
   }
+}
+
+/** Where a quick tunnel left running at quit is noted, or null before the data folder is known. */
+function keptTunnelFile(): string | null {
+  const dir = appDataDir();
+  return dir ? path.join(dir, 'kept-quick-tunnel.json') : null;
+}
+
+/** For a Core quick tunnel that may outlive the app (Windows): its note and the folder of the cloudflared copy it runs. */
+function quickTunnelKeep(settings: TunnelSettings): { file: string; binDir: string } | null {
+  const file = keptTunnelFile();
+  if (!file || settings.kind !== 'cloudflared' || !keepQuickTunnelSupported()) return null;
+  return { file, binDir: path.join(path.dirname(file), 'bin') };
 }
 
 /** Starts Gemini's quick tunnel to the whole local origin, when wanted and the Core tunnel is OpenAI's. */
@@ -780,7 +807,10 @@ async function disconnectResources(endpointForceAfterMs?: number): Promise<void>
   optionalTunnels.clear();
   await stopGeminiTunnel();
   if (tunnel) {
-    await tunnel.stop().catch(() => {});
+    // Quitting (a restart, an update) leaves a quick tunnel running for the next start: same address,
+    // so a Gemini or ChatGPT turn calling the app's tools finds it again. Disconnect ends it.
+    if (shutdownRequested && tunnel.release) await tunnel.release().catch(() => {});
+    else await tunnel.stop().catch(() => {});
     tunnel = null;
   }
   activeCoreTransport = null;

@@ -94,6 +94,32 @@ describe('Gemini provider', () => {
     expect(geminiStatus().catalog?.modes).toHaveLength(4);
   });
 
+  it('keeps following a send across a restart: its page, still open, reports the answer to the new run', async () => {
+    // Live 2026-12-13: the app was restarted mid-turn and the turn was lost to it.
+    configureGemini({ changed: () => {} });
+    const red = { name: 'red.png', mimeType: 'image/png', base64: 'iVBORw0KGgo=' };
+    const id = (queueGeminiSend({ prompt: 'Build the obby', connector: null }) as { id: string }).id;
+    const unsent = (queueGeminiSend({ prompt: 'With a picture', files: [red], connector: null, conversation: 'gemini:1111111111111111' }) as { id: string }).id;
+    observeGeminiPage({ tab: 7, snapshot: page() });
+    expect(await completeGeminiCommand({ id, tab: 7, stage: 'sending' })).toEqual({ ok: true, authorized: true });
+    expect(await completeGeminiCommand({ id, tab: 7, stage: 'sent', conversationId: '0819834086544111' })).toEqual({ ok: true });
+    await flushDurable();
+    resetGeminiForTests();
+    await restoreGemini();
+    // The sent one is back as it was; a queued one still holding files is not kept (its files are not saved).
+    expect(geminiStatus().commands.map(c => [c.id, c.stage])).toEqual([[id, 'sent']]);
+    expect(geminiStatus().commands.some(c => c.id === unsent)).toBe(false);
+    configureGemini({ changed: () => {} });
+    observeGeminiPage({ tab: 7, snapshot: page({ running: [id] }) });
+    expect(await completeGeminiCommand({ id, tab: 7, stage: 'completed', conversationId: '0819834086544111', turnId: '4b3e398afa4ee324', answer: 'Done' })).toEqual({ ok: true });
+    expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ stage: 'completed', answerChars: 4 });
+    // Settled, it is no longer saved for the next start.
+    await flushDurable();
+    resetGeminiForTests();
+    await restoreGemini();
+    expect(geminiStatus().commands).toEqual([]);
+  });
+
   it('refuses a model the account showed as unavailable, before any page is involved', async () => {
     await loadModes();
     expect(queueGeminiSend({ prompt: 'hi', modeId: 'upsell_MODE_CATEGORY_ULTRA' })).toEqual({ ok: false, error: 'requires-upgrade' });
@@ -168,6 +194,23 @@ describe('Gemini provider', () => {
     // A headline-less report only says the page still works: accepted, nothing shown changes.
     expect(await completeGeminiCommand({ id, tab: 1, stage: 'thinking' })).toEqual({ ok: true });
     expect(geminiStatus().commands.find(c => c.id === id)).toMatchObject({ thinking: ['Reading the files', 'Writing the answer'] });
+  });
+
+  it('hands a send its files until Gemini has the message, never after, and refuses bad or oversized ones', async () => {
+    const red = { name: 'red.png', mimeType: 'image/png', base64: 'iVBORw0KGgo=' };
+    expect(queueGeminiSend({ prompt: '', files: [] })).toEqual({ ok: false, error: 'invalid-request' });
+    expect(queueGeminiSend({ prompt: 'x', files: [{ ...red, base64: 'not base64!' }] })).toEqual({ ok: false, error: 'invalid-request' });
+    expect(queueGeminiSend({ prompt: 'x', files: Array.from({ length: 11 }, () => red) })).toEqual({ ok: false, error: 'invalid-request' });
+    // A picture alone is a message too.
+    const queued = queueGeminiSend({ prompt: '', files: [red], connector: null });
+    expect(queued.ok).toBe(true);
+    const id = (queued as { id: string }).id;
+    expect(observeGeminiPage({ tab: 1, snapshot: page() }).commands).toEqual([expect.objectContaining({ id, prompt: '', files: [red] })]);
+    // A tab that navigated gets them again while unsent; none once Gemini has the message.
+    expect(observeGeminiPage({ tab: 1, snapshot: page() }).commands[0]).toMatchObject({ files: [red] });
+    expect(await completeGeminiCommand({ id, tab: 1, stage: 'sending' })).toEqual({ ok: true, authorized: true });
+    expect(await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: '0819834086544111' })).toEqual({ ok: true });
+    expect(JSON.stringify(geminiStatus())).not.toContain(red.base64);
   });
 
   it('re-hands a claimed send only to its own tab after that tab navigated for it', async () => {

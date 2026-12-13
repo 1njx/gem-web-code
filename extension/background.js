@@ -4720,7 +4720,8 @@ const HANDLERS = {
     if (tab === null || typeof message.id !== 'string') return { ok: false };
     const { type: _type, ...fields } = message;
     const reply = await call('/gemini/result', { method: 'POST', body: JSON.stringify({ ...fields, tab }) });
-    return reply.ok ? { ok: true, ...(reply.data || {}) } : { ok: false };
+    // status 0: the app is not there (restarting or updating), so the page reports again shortly.
+    return reply.ok ? { ok: true, ...(reply.data || {}) } : { ok: false, ...(reply.status === 0 ? { unreachable: true } : {}) };
   },
   // Only the tab this worker opened for that exact request may report on it. Creating the Project
   // navigates that tab to the Project's own page, which drops the marker, so the owner is kept.

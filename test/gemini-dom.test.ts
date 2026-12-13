@@ -15,6 +15,8 @@ interface GeminiDom {
   selectMode(id: string, current?: () => boolean, ms?: number): Promise<boolean>;
   modeFailure(): string | null;
   modeNote(): string | null;
+  attachFiles(files: Array<{ name: string; mimeType: string; base64: string }>, ms?: number): Promise<boolean>;
+  attachFailure(): string | null;
   selectThinkingLevel(level: string): Promise<boolean>;
   insertPrompt(text: string): boolean;
   composerText(): string;
@@ -242,6 +244,45 @@ describe('Gemini page adapter', () => {
     expect(await api.selectMode('no-such-mode', () => true, 100)).toBe(false);
     expect(api.modeFailure()).toBe('missing');
   });
+
+  it("attaches files through Gemini's hidden upload fields and waits for each upload to finish", async () => {
+    // Live 2026-12-13: an image set on the image/video field shows an uploader-file-preview chip with a
+    // spinner until Gemini has it; documents go to the field beside it.
+    const area = document.querySelector('input-area-v2')!;
+    area.insertAdjacentHTML('beforeend', '<div class="uploader"><input type="file" class="hidden-file-input" multiple accept="image/*,video/*">' +
+      '<input type="file" class="hidden-file-input" multiple accept=".txt,.pdf"></div><div id="chips"></div>');
+    const got: string[] = [];
+    let stuckUploads = false;
+    const win = dom.window as unknown as { DataTransfer: unknown };
+    win.DataTransfer = class { list: File[] = []; items = { add: (file: File) => this.list.push(file) }; get files() { return this.list; } };
+    for (const input of document.querySelectorAll<HTMLInputElement>('input[type=file]')) {
+      let files: File[] = [];
+      Object.defineProperty(input, 'files', { get: () => files, set: (value: File[]) => { files = value; } });
+      input.addEventListener('change', () => {
+        for (const file of files) {
+          got.push(`${input.accept.startsWith('image') ? 'media' : 'docs'}:${file.name}:${file.type}:${file.size}`);
+          const chip = document.createElement('uploader-file-preview');
+          chip.innerHTML = '<button aria-label="Remove attachment"></button><mat-spinner role="progressbar"></mat-spinner>';
+          chip.querySelector('button')!.addEventListener('click', () => chip.remove());
+          document.getElementById('chips')!.append(chip);
+          if (!stuckUploads) setTimeout(() => chip.querySelector('[role="progressbar"]')?.remove(), 300);
+        }
+      });
+    }
+    // A chip already in the composer goes first.
+    document.getElementById('chips')!.innerHTML = '<uploader-file-preview><button aria-label="Remove attachment"></button></uploader-file-preview>';
+    document.querySelector('#chips button')!.addEventListener('click', event => (event.target as Element).parentElement!.remove());
+    const png = { name: 'red.png', mimeType: 'image/png', base64: Buffer.from('PNGDATA').toString('base64') };
+    const pdf = { name: 'notes.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1').toString('base64') };
+    expect(await api.attachFiles([png, pdf], 5000)).toBe(true);
+    expect(got).toEqual(['media:red.png:image/png:7', 'docs:notes.pdf:application/pdf:6']);
+    expect(document.querySelectorAll('uploader-file-preview')).toHaveLength(2);
+    expect(document.querySelector('uploader-file-preview [role="progressbar"]')).toBeNull();
+    // An upload that never finishes is a failure, said why.
+    stuckUploads = true;
+    expect(await api.attachFiles([png], 600)).toBe(false);
+    expect(api.attachFailure()).toBe('still-uploading');
+  }, 30_000);
 
   it('keeps what a model at its usage limit says instead of its name', async () => {
     // Live 2026-12-01: Neon greyed out with "Limit resets Nov 30, 9:22 PM" once its limit was used up.

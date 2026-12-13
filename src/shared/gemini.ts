@@ -107,7 +107,20 @@ export function geminiUrlFingerprint(url: string): string {
 }
 
 /** Plain-language text for a command error code; unknown codes are shown as Gemini/the page gave them. */
+/** One file a Gemini message carries to Gemini's page, whole: its bytes as base64. */
+export interface GeminiFile { name: string; mimeType: string; base64: string }
+export const GEMINI_MAX_FILES = 10;
+export const GEMINI_MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** All of one message's files: the extension hands them to its page in one message (Chrome caps those at 64 MiB). */
+export const GEMINI_MAX_TOTAL_BYTES = 30 * 1024 * 1024;
+
+/** How long after an address change Gemini's apps wait for a new tunnel to answer from outside. */
+export const GEMINI_TUNNEL_WAIT_MS = 5 * 60_000;
+
 export const GEMINI_ERRORS: Record<string, string> = {
+  'attachment-failed': 'Gemini did not take the attached files. Try again, or send fewer or smaller files.',
+  'files-too-big': 'Gemini takes up to 10 files per message, 20 MB each and 30 MB in all.',
+  'files-unreadable': 'An attached file could not be read. Attach it again.',
   'signed-out': 'Gemini is signed out in the browser. Sign in at gemini.google.com.',
   'page-not-english': 'The Gemini page is not in English. Custom MCP apps and this integration require Gemini in English.',
   'mode-unavailable': "Gemini would not switch to that model; it may have reached its usage limit. Pick another model or try again later.",

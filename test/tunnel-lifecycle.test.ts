@@ -35,9 +35,10 @@ const fixture = vi.hoisted(() => {
       pid: 10_000 + children.length,
       exitCode: null,
       signalCode: null,
-      stdout: emitter(),
-      stderr: emitter(),
-      kill: vi.fn()
+      stdout: { ...emitter(), destroy: vi.fn() },
+      stderr: { ...emitter(), destroy: vi.fn() },
+      kill: vi.fn(),
+      unref: vi.fn()
     };
     children.push(child);
     return child;
@@ -571,6 +572,50 @@ describe('Cloudflare quick tunnel', () => {
 
   // Cloudflare answers 429 when too many quick tunnels were asked for lately, on a line without an
   // ERR level; the app showed cloudflared's "config was empty" line and never asked again (2026-12-01).
+  it('leaves a quick tunnel running at quit, noted for the next start, which takes it over with the same address', async () => {
+    // Live 2026-12-13: a restart got a new address, and a Gemini turn calling the app's tools at that moment failed.
+    vi.useRealTimers();
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      fixture.written.clear(); fixture.children.length = 0; fixture.spawn.mockClear(); fixture.terminate.mockClear();
+      const os = await import('node:os');
+      const { mkdirSync, appendFileSync, rmSync } = await vi.importActual<typeof import('node:fs')>('node:fs');
+      const dir = path.join(os.tmpdir(), 'gwc-kept-tunnel-test');
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+      const keep = { file: path.join(dir, 'kept-quick-tunnel.json'), binDir: path.join(dir, 'bin') };
+      const reports: Array<{ state: string; publicUrl?: string | null }> = [];
+      const options = { localUrl: 'http://127.0.0.1:4321/mcp/core/token', settings: { ...settings, kind: 'cloudflared' as const, tunnelId: '' }, apiKey: '', report: (r: { state: string; publicUrl?: string | null }) => { reports.push(r); } };
+      const handle = await startTunnel({ ...options, keep });
+      await vi.waitFor(() => expect(fixture.spawn).toHaveBeenCalledTimes(1));
+      const [, args, spawnOptions] = fixture.spawn.mock.calls[0] as unknown as [string, string[], { stdio: unknown[]; detached: boolean }];
+      // Detached: otherwise Windows ends it with the app's job object.
+      expect(spawnOptions.detached).toBe(true);
+      const metrics = args[args.indexOf('--metrics') + 1];
+      expect(metrics).toMatch(/^127\.0\.0\.1:\d+$/);
+      // Its output goes to a file, never this app's pipes: cloudflared quit once they closed (live 2026-12-13).
+      expect(spawnOptions.stdio).toEqual(['ignore', expect.any(Number), expect.any(Number)]);
+      appendFileSync(path.join(dir, 'quick-tunnel.log'), 'INF |  https://kept-words-here.trycloudflare.com  |\n');
+      await vi.waitFor(() => expect(reports.at(-1)).toMatchObject({ state: 'connected', publicUrl: 'https://kept-words-here.trycloudflare.com/mcp/core/token' }));
+      await handle.release!();
+      expect(fixture.terminate).not.toHaveBeenCalled();
+      expect(fixture.children[0].unref).toHaveBeenCalled();
+      const kept = JSON.parse(fixture.written.get(keep.file)!);
+      expect(kept).toMatchObject({ pid: 10_000, host: 'kept-words-here.trycloudflare.com', origin: 'http://127.0.0.1:4321', metrics });
+      // The next start takes it over: no new cloudflared, the same address.
+      fixture.spawn.mockClear(); reports.length = 0;
+      const next = await startTunnel({ ...options, keep: { ...keep, adopt: kept } });
+      expect(fixture.spawn).not.toHaveBeenCalled();
+      expect(reports.at(-1)).toMatchObject({ state: 'connected', publicUrl: 'https://kept-words-here.trycloudflare.com/mcp/core/token' });
+      // Disconnect ends it.
+      await next.stop();
+      expect(fixture.terminate).toHaveBeenCalledWith(10_000);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
   it('asks again for a quick tunnel Cloudflare refused, showing the real reason, and gives up after 4 more tries', async () => {
     vi.useFakeTimers();
     fixture.written.clear();

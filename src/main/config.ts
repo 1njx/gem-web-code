@@ -781,6 +781,11 @@ export function initConfigPath(userDataDir: string): void {
   configPath = path.join(userDataDir, 'config.json');
 }
 
+/** The app's data folder (beside config.json), or '' before initConfigPath. */
+export function appDataDir(): string {
+  return configPath ? path.dirname(configPath) : '';
+}
+
 /**
  * Keeps an unusable settings file before recovery defaults can replace it.
  *

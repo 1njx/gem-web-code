@@ -67,7 +67,19 @@
     void sleep(delay).then(() => { reportTimer = null; void report(); });
   }
 
-  const result = (command, fields) => message({ type: 'gemini_result', id: command.id, ...fields });
+  /**
+   * Reports a step to the app. Sent, completed and failed are reported again every 3 s for up to
+   * 3 minutes while the app is not there: a restart or an update otherwise lost the answer (2026-12-13).
+   */
+  const result = async (command, fields) => {
+    let reply = await message({ type: 'gemini_result', id: command.id, ...fields });
+    const last = fields.stage === 'sent' || fields.stage === 'completed' || fields.stage === 'failed';
+    for (const end = Date.now() + 180_000; last && reply?.unreachable && Date.now() < end;) {
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      reply = await message({ type: 'gemini_result', id: command.id, ...fields });
+    }
+    return reply;
+  };
 
   // Gemini's usage-limit notice when it is the whole reply ("You've reached your limit for 2.5 Pro until …").
   // shortcut: matched on Gemini's English wording, not seen live on a limited account; widen it once it is.
@@ -247,6 +259,9 @@
     if (command.thinkingLevel && !(await dom.selectThinkingLevel(command.thinkingLevel))) {
       return result(command, { stage: 'failed', error: 'thinking-level-unavailable' });
     }
+    if (command.files?.length && !(await dom.attachFiles(command.files))) {
+      return result(command, { stage: 'failed', error: 'attachment-failed', detail: dom.attachFailure() || 'unknown' });
+    }
     if (command.connector) {
       const trustedAt = async () => !!(await message({ type: 'gemini_type_at' }))?.ok;
       let mentioned = await dom.mentionConnector(command.connector, () => true, trustedAt);
@@ -255,8 +270,8 @@
         if (sameApp(command.alwaysAllow, CORE)) command.alwaysAllow = LEGACY_CORE;
       }
       if (!mentioned) return result(command, { stage: 'failed', error: 'connector-not-offered', connector: command.connector });
-      if (!dom.appendPrompt(` ${command.prompt}`)) return result(command, { stage: 'failed', error: 'composer-unavailable' });
-    } else if (!dom.insertPrompt(command.prompt)) {
+      if (command.prompt && !dom.appendPrompt(` ${command.prompt}`)) return result(command, { stage: 'failed', error: 'composer-unavailable' });
+    } else if (command.prompt && !dom.insertPrompt(command.prompt)) {
       return result(command, { stage: 'failed', error: 'composer-unavailable' });
     }
     const before = dom.turns().length;

@@ -9,7 +9,7 @@ import type { GoalModel } from '../shared/goal-reasoning.js';
 import type { TaskProgress } from '../shared/task-progress.js';
 import type { BrowserPreferences } from '../shared/browser-preferences.js';
 import type { SessionControlsView } from '../main/bridge.js';
-import type { InputAttachment } from '../shared/input.js';
+import type { InputAttachment, InputImage } from '../shared/input.js';
 import type { UsageOverview } from '../shared/usage.js';
 import type { ProviderUsage } from '../shared/provider-usage.js';
 import type { InputArgs, InputEntry } from '../main/session/input.js';
@@ -412,7 +412,7 @@ const api = {
   companionDiagnostics: () => call<CompanionDiagnostics | null>('bridge:diagnostics'),
   requestChatModels: () => call<ChatModelCatalog>('chatModels:request'),
   getGeminiStatus: () => call<GeminiStatus>('gemini:status'),
-  sendToGemini: (request: { prompt: string; modeId?: string | null; thinkingLevel?: string | null; conversation?: string | null; connector?: string | null }) =>
+  sendToGemini: (request: { prompt: string; modeId?: string | null; thinkingLevel?: string | null; conversation?: string | null; connector?: string | null; attachments?: InputAttachment[]; images?: InputImage[] }) =>
     call<{ ok: true; id: string } | { ok: false; error: string }>('gemini:send', request),
   /** `openPage: false`: wait for a Gemini page the person opens instead of opening one. */
   requestGeminiModes: (options?: { openPage?: boolean }) => call<{ ok: true; id: string }>('gemini:requestModes', options),

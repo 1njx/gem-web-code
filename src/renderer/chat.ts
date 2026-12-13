@@ -9879,7 +9879,7 @@ async function sendComposer(delivery?: 'finish' | 'auto' | 'after-turn', plan?: 
   const geminiChoice = composerGeminiChoice();
   if (providerOfConversation(shownConversation) === 'gemini' || geminiChoice) {
     const editing = !!selectedId && editingQuestion?.sessionId === selectedId;
-    return sendComposerToGemini(text, images.length > 0 || !!plan || editing, geminiChoice, shownConversation);
+    return sendComposerToGemini(text, !!plan || editing, geminiChoice, shownConversation, images);
   }
   const discoveryGeneration = ++composerDiscoveryGeneration;
   const discoverySelection = selectionGeneration, discoverySession = selectedId, discoveryDraft = authoredComposerText();
@@ -9979,7 +9979,7 @@ async function sendComposer(delivery?: 'finish' | 'auto' | 'after-turn', plan?: 
 }
 
 /** Gemini sends from the composer, until main reports how they ended. */
-const geminiSends = new Map<string, { sessionId: string | null; generation: number; text: string; approval?: string; thinking?: string[] }>();
+const geminiSends = new Map<string, { sessionId: string | null; generation: number; text: string; key?: string; files?: Array<InputImage | InputAttachment>; approval?: string; thinking?: string[] }>();
 const GEMINI_ANSWERING = () => t('Gemini is answering…');
 /** The open chat's Gemini sends, in the order they were sent. */
 const geminiSendsHere = () => [...geminiSends].filter(([, send]) => send.sessionId === selectedId && (selectedId !== null || send.generation === selectionGeneration));
@@ -10050,15 +10050,19 @@ function geminiApprovalRow(id: string, approval: string, previous: Map<string | 
  * Queues one text message for Gemini web (src/main/gemini.ts sends it at most once through the
  * extension and records the turn). Files, plans and edits are ChatGPT-only, so they are refused.
  */
-async function sendComposerToGemini(text: string, extras: boolean, choice: GeminiChoice | null, conversation: string | null): Promise<boolean> {
-  if (extras) { toast(t('Gemini gets text only: no files, plans or edits.')); return false; }
+async function sendComposerToGemini(text: string, extras: boolean, choice: GeminiChoice | null, conversation: string | null,
+  files: Array<InputImage | InputAttachment> = []): Promise<boolean> {
+  if (extras) { toast(t('Gemini gets text and files only: no plans or edits.')); return false; }
   // A new chat exists only once Gemini answers its first message: a second one now would start another chat (live 2026-11-26).
   if (selectedId === null && geminiSendsHere().length) { toast(t('Gemini is still starting this chat. Send your next message once its first answer arrives.')); return false; }
   const key = draftKey(), sessionId = selectedId, generation = selectionGeneration;
-  const reply = await run(api.sendToGemini({ prompt: text, conversation, ...(choice ? { modeId: choice.modeId, thinkingLevel: choice.thinkingLevel } : {}) }));
+  const reply = await run(api.sendToGemini({ prompt: text, conversation, ...(choice ? { modeId: choice.modeId, thinkingLevel: choice.thinkingLevel } : {}),
+    ...(files.length ? { images: files.filter((file): file is InputImage => 'dataUrl' in file), attachments: files.filter((file): file is InputAttachment => 'id' in file) } : {}) }));
   if (!reply) return false;
   if (!reply.ok) { toast(geminiErrorText(reply.error)); return false; }
-  geminiSends.set(reply.id, { sessionId, generation, text });
+  geminiSends.set(reply.id, { sessionId, generation, text, key, files });
+  // Gemini's page attaches them; they come back below if the message never reached Gemini.
+  if (files.length) { deleteDraftAttachments(key); if (draftKey() === key) paintComposerImages(); }
   if (choice) rememberComposerChoice({ gemini: choice });
   // The saved draft goes first: restore() refills the composer from it, which put a sent message back (live 2026-11-25).
   inputDrafts.delete(key);
@@ -10088,6 +10092,11 @@ async function geminiSendsChanged(commands: GeminiCommandSummary[]): Promise<voi
         (selectedId !== null || send.generation === selectionGeneration) && !input.value.trim()) {
       input.value = send.text;
       input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    // Its files too, unless others were attached since.
+    if (command.stage === 'failed' && !command.error?.startsWith('sent; ') && send.key && send.files?.length && !imageDrafts.get(send.key)?.length) {
+      setDraftAttachments(send.key, send.files);
+      if (draftKey() === send.key) paintComposerImages();
     }
     if (!command.sessionId || send.sessionId !== null || selectedId !== null || !newChatSelected || send.generation !== selectionGeneration) continue;
     const summary = sessions.find(row => row.id === command.sessionId) ?? (await run(api.getSession(command.sessionId, { limit: 1 })))?.summary;

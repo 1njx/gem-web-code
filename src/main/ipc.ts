@@ -34,7 +34,8 @@ import { GEMINI_CUSTOM_APPS_URL, answerGeminiApproval, cancelGeminiCommand, conf
 import { releaseSessionFinish, requestSessionFinishGoal } from './session/finish.js';
 import { GOAL_MARKER_INSTRUCTION } from '../shared/goal-templates.js';
 import { validateInputImages } from './session/input-images.js';
-import { stageInputAttachment, stageInputAttachments, type AttachmentSource } from './session/input-attachments.js';
+import { readGeminiFilesFrom, stageInputAttachment, stageInputAttachments, type AttachmentSource } from './session/input-attachments.js';
+import type { GeminiFile } from '../shared/gemini.js';
 import { recordDeliveredInput, recordedInputImage } from './session/input-history.js';
 import { UI_BASE_ZOOM } from './window-layout.js';
 import { paintWindowTheme } from './theme.js';
@@ -2187,7 +2188,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
   // Gemini web provider (src/main/gemini.ts). Inputs are validated there; results report what the page proved.
   handle('gemini:status', async () => ({ ...geminiStatus(), connectorSeenAt: lastMcpClientRequestAt('gemini'), toolCallSeenAt: lastMcpClientToolCallAt('gemini'), toolsListedAt: lastMcpClientToolsListAt('gemini') }));
   handle('gemini:send', async (payload) => {
-    const queued = queueGeminiSend((payload ?? {}) as Parameters<typeof queueGeminiSend>[0]);
+    const { attachments, images, ...request } = (payload ?? {}) as Parameters<typeof queueGeminiSend>[0] & { attachments?: unknown; images?: unknown };
+    let files: GeminiFile[] = [];
+    if (attachments !== undefined || images !== undefined) {
+      // Fails with a GEMINI_ERRORS code: files-too-big or files-unreadable.
+      try { files = await readGeminiFilesFrom(attachments, images); } catch (error) { return { ok: false, error: (error as Error).message }; }
+    }
+    const queued = queueGeminiSend({ ...request, ...(files.length ? { files } : {}) });
     if (queued.ok) void startBridge().catch(() => undefined);
     return queued;
   });
