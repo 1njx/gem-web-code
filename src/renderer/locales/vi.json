@@ -4218,5 +4218,9 @@
   "Gemini model": "Mô hình Gemini",
   "Gemini finished.": "Gemini đã trả lời xong.",
   "Own quiet Edge window": "Cửa sổ Edge riêng, yên lặng",
-  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini làm việc trong một cửa sổ Edge riêng nằm phía sau các cửa sổ khác, nên ứng dụng này không bao giờ đổi tab của bạn hay đưa Edge lên trước. Cửa sổ có hồ sơ riêng: hãy đăng nhập Google ở đó một lần khi ứng dụng hiển thị nó. Tắt: Gemini dùng trình duyệt của bạn và đưa nó lên trước khi làm việc."
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini làm việc trong một cửa sổ Edge riêng nằm phía sau các cửa sổ khác, nên ứng dụng này không bao giờ đổi tab của bạn hay đưa Edge lên trước. Cửa sổ có hồ sơ riêng: hãy đăng nhập Google ở đó một lần khi ứng dụng hiển thị nó. Tắt: Gemini dùng trình duyệt của bạn và đưa nó lên trước khi làm việc.",
+  "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "Đang tải bộ nhận dạng giọng nói tốt hơn ({0}%). Trong lúc chờ sẽ dùng tính năng đọc chính tả của Windows.",
+  "Better voice recognition is ready. Click the microphone again to use it.": "Bộ nhận dạng giọng nói tốt hơn đã sẵn sàng. Nhấp lại vào micrô để dùng.",
+  "Better voice recognition could not be downloaded. Using Windows dictation.": "Không tải được bộ nhận dạng giọng nói tốt hơn. Đang dùng đọc chính tả của Windows.",
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "Không khởi động được nhận dạng giọng nói. Nhấp lại vào micrô để dùng đọc chính tả của Windows."
 }

@@ -4218,5 +4218,9 @@
   "Gemini model": "Gemini 모델",
   "Gemini finished.": "Gemini가 답변을 마쳤습니다.",
   "Own quiet Edge window": "전용 조용한 Edge 창",
-  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini가 다른 창 뒤에 머무는 별도의 Edge 창에서 작동하므로 이 앱이 탭을 바꾸거나 Edge를 앞으로 가져오지 않습니다. 전용 프로필을 사용합니다. 앱이 창을 보여 줄 때 한 번만 Google에 로그인하세요. 끄기: Gemini가 내 브라우저를 사용하고 작업하는 동안 앞으로 가져옵니다."
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini가 다른 창 뒤에 머무는 별도의 Edge 창에서 작동하므로 이 앱이 탭을 바꾸거나 Edge를 앞으로 가져오지 않습니다. 전용 프로필을 사용합니다. 앱이 창을 보여 줄 때 한 번만 Google에 로그인하세요. 끄기: Gemini가 내 브라우저를 사용하고 작업하는 동안 앞으로 가져옵니다.",
+  "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "더 나은 음성 인식을 다운로드하는 중입니다({0}%). 준비될 때까지 Windows 받아쓰기를 사용합니다.",
+  "Better voice recognition is ready. Click the microphone again to use it.": "더 나은 음성 인식이 준비되었습니다. 마이크를 다시 클릭하면 사용합니다.",
+  "Better voice recognition could not be downloaded. Using Windows dictation.": "더 나은 음성 인식을 다운로드하지 못했습니다. Windows 받아쓰기를 사용합니다.",
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "음성 인식을 시작하지 못했습니다. 마이크를 다시 클릭하면 Windows 받아쓰기를 사용합니다."
 }

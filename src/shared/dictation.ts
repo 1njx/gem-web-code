@@ -1,11 +1,12 @@
 /**
- * Speech-to-text events from the opt-in Windows recognizer. Raw audio never crosses IPC.
+ * Speech-to-text events from the opt-in recognizer. Audio for the on-device model crosses IPC in memory only.
  * `engine` on listening says which Windows recognizer runs: `modern` is Windows' online
  * dictation (punctuation, current accuracy), `legacy` the offline System.Speech fallback.
  */
 export type DictationEngine = 'modern' | 'legacy';
 export type DictationEvent =
-  | { type: 'status'; status: 'starting' | 'listening' | 'stopped'; engine?: DictationEngine }
+  // `download`: progress of the on-device model while Windows dictation stands in for it.
+  | { type: 'status'; status: 'starting' | 'listening' | 'stopped'; engine?: DictationEngine; download?: number | 'failed' }
   | { type: 'partial' | 'final'; text: string }
   | { type: 'error'; message: string };
 

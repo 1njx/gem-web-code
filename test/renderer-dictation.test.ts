@@ -11,6 +11,11 @@ let emit: (event: DictationEvent) => void;
 const start = vi.fn(async () => ({ ok: true as const, data: { status: 'starting' } }));
 const stop = vi.fn(async () => ({ ok: true as const, data: undefined }));
 const unsubscribe = vi.fn();
+const sendAudio = vi.fn();
+const microphone = vi.hoisted(() => ({ release: vi.fn(), feed: (() => undefined) as (samples: Float32Array) => void }));
+vi.mock('../src/renderer/dictation-capture.js', () => ({
+  captureMicrophone: async (onAudio: (samples: Float32Array) => void) => { microphone.feed = onAudio; return microphone.release; }
+}));
 // The hold-to-talk chord follows the platform; the suite runs as Windows unless a test says otherwise.
 const setPlatform = (platform: string) => Object.defineProperty(globalThis.navigator, 'platform', { value: platform, configurable: true });
 
@@ -22,7 +27,7 @@ beforeAll(async () => {
       <p id="dictationStatus" role="status" hidden></p></form>
   </body></html>`, { url: 'https://local.test/' });
   dom.window.HTMLCanvasElement.prototype.getContext = (() => null) as typeof dom.window.HTMLCanvasElement.prototype.getContext;
-  const api = { dictationSupported: true, startDictation: start, stopDictation: stop,
+  const api = { dictationSupported: true, startDictation: start, stopDictation: stop, sendDictationAudio: sendAudio,
     onDictationEvent: (listener: (event: DictationEvent) => void) => { emit = listener; return unsubscribe; } };
   Object.defineProperty(dom.window, 'api', { value: api });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document,
@@ -43,6 +48,27 @@ afterAll(() => {
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 
 describe('renderer microphone draft ownership', () => {
+  it('records for the on-device model, keeps repeated utterances and releases the microphone on Stop', async () => {
+    input.value = '';
+    start.mockResolvedValueOnce({ ok: true as const, data: { status: 'starting', capture: true } } as never);
+    button.click(); await flush(); await flush(); await flush();
+    expect(status.textContent).toBe('Listening…');
+    const chunk = new Float32Array(2048);
+    microphone.feed(chunk);
+    expect(sendAudio).toHaveBeenCalledWith(chunk);
+    emit({ type: 'partial', text: 'No.' });
+    emit({ type: 'final', text: 'No.' });
+    emit({ type: 'final', text: 'No.' });
+    expect(input.value).toBe('No. No.');
+    expect(microphone.release).not.toHaveBeenCalled();
+    button.click(); await flush();
+    expect(microphone.release).toHaveBeenCalledOnce();
+    emit({ type: 'status', status: 'stopped' });
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    input.value = '';
+    start.mockClear(); stop.mockClear();
+  });
+
   it('ships a real accessible composer control and its bundled icon mapping', async () => {
     const [html, css] = await Promise.all([
       readFile('src/renderer/index.html', 'utf8'),

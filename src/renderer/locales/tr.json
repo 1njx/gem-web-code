@@ -4304,5 +4304,9 @@
   "Gemini model": "Gemini modeli",
   "Gemini finished.": "Gemini tamamladı.",
   "Own quiet Edge window": "Ayrı sessiz Edge penceresi",
-  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini, diğer pencerelerinin arkasında kalan ayrı bir Edge penceresinde çalışır; böylece bu uygulama sekmelerini hiç değiştirmez ve Edge'i öne getirmez. Kendi profili vardır: uygulama gösterdiğinde orada bir kez Google'da oturum aç. Kapalı: Gemini kendi tarayıcını kullanır ve çalışırken öne getirir."
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini, diğer pencerelerinin arkasında kalan ayrı bir Edge penceresinde çalışır; böylece bu uygulama sekmelerini hiç değiştirmez ve Edge'i öne getirmez. Kendi profili vardır: uygulama gösterdiğinde orada bir kez Google'da oturum aç. Kapalı: Gemini kendi tarayıcını kullanır ve çalışırken öne getirir.",
+  "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "Daha iyi ses tanıma indiriliyor (%{0}). Hazır olana kadar Windows dikte özelliği kullanılıyor.",
+  "Better voice recognition is ready. Click the microphone again to use it.": "Daha iyi ses tanıma hazır. Kullanmak için mikrofona tekrar tıklayın.",
+  "Better voice recognition could not be downloaded. Using Windows dictation.": "Daha iyi ses tanıma indirilemedi. Windows dikte özelliği kullanılıyor.",
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "Ses tanıma başlatılamadı. Windows dikte özelliğini kullanmak için mikrofona tekrar tıklayın."
 }

@@ -4929,26 +4929,36 @@ of appearance controls.
 ### Renderer and IPC
 
 The Windows composer dictation control uses `preload/index.ts`'s fixed
-`dictationSupported`, `startDictation`, `stopDictation` and
-`onDictationEvent` methods. `main/dictation.ts` alone owns a Windows
-PowerShell recognizer child and sends validated `shared/dictation.ts` events
-(`status`, `partial`, `final`, `error`) to its originating `webContents`. The child
-dictates with Windows' own `Windows.Media.SpeechRecognition` engine (online, with
-punctuation) and falls back to offline `System.Speech` when that cannot run;
-`status: 'listening'` carries `engine: 'modern' | 'legacy'`, and the renderer tells
-the person when only the basic engine listens. Its fixed error sentences are catalog
-keys. Only an explicit microphone click, or holding Ctrl+Shift+Space in the composer on
-Windows (Ctrl+Space belongs to Chinese IMEs there), starts it; letting go of the held keys
-(or the window losing focus) stops it like a second click, and the tooltip names the chord
-only on the platform that gets it;
-the renderer owns the current composer draft, stops on manual edits/navigation,
-and never sends recognized text automatically. Stop creates a per-session stop file
-that the child polls; it then finishes the phrase in progress and exits, with 4 s
-before it is killed. App `before-quit` kills the child synchronously, and the
-PowerShell event loop checks the owning app's PID each second so a crashed/killed
-app cannot leave an orphan recording. `scripts/fixtures/smoke-dictation-parent-windows.cjs`
-parses the whole script with PowerShell and runs its loop without a microphone. No audio enters IPC or storage;
-macOS/Linux hide this Windows-only control.
+`dictationSupported`, `startDictation`, `stopDictation`, `sendDictationAudio` and
+`onDictationEvent` methods. `main/dictation.ts` owns the session and sends validated
+`shared/dictation.ts` events (`status`, `partial`, `final`, `error`) to its originating `webContents`.
+
+The first choice is the on-device model (`main/dictation-local.ts`: Parakeet TDT 0.6b v3 int8 on
+sherpa-onnx, Windows x64, the model's European languages by system language). The first click
+downloads both, pinned by size and SHA-256, into `userData/voice`; nothing runs until all match.
+`dictation:start` then answers `capture: true`, the window records 16 kHz mono
+(`renderer/dictation-capture.ts`) and `main/dictation-worker.ts`, a utility process that ends after
+ten idle minutes, transcribes it, splitting at pauses (`dictation-segmenter.ts`). Audio crosses IPC in
+memory only; nothing is stored or sent off the computer. The session's permission handler allows the
+microphone only to the window whose on-device recording is running.
+
+While the download runs, and wherever the model cannot run (including a worker that fails to load,
+for the rest of that run), a Windows PowerShell recognizer child is used. It dictates with
+`Windows.Media.SpeechRecognition` (online, with punctuation) and falls back to offline
+`System.Speech`; `status: 'listening'` carries `engine: 'modern' | 'legacy'` and, during the download,
+`download`, and the renderer says so. Fixed error sentences are catalog keys. Stop creates a
+per-session stop file that the child polls; it then finishes the phrase in progress and exits, with
+4 s before it is killed. App `before-quit` kills the child and the worker, and the PowerShell event
+loop checks the owning app's PID each second so a crashed/killed app cannot leave an orphan
+recording. `scripts/fixtures/smoke-dictation-parent-windows.cjs` parses the whole script with
+PowerShell and runs its loop without a microphone.
+
+Only an explicit microphone click, or holding Ctrl+Shift+Space in the composer on Windows
+(Ctrl+Space belongs to Chinese IMEs there), starts either engine; letting go of the held keys (or
+the window losing focus) stops it like a second click, and the tooltip names the chord only on the
+platform that gets it. The renderer owns the current composer draft, stops on manual
+edits/navigation, and never sends recognized text automatically. macOS/Linux hide this Windows-only
+control.
 
 A code block in a rendered answer (`renderedMessage`) gets a header naming the fence's language, read
 from its `code` element's `language-*` class before the sanitizer drops classes ("Code" without one),

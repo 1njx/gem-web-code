@@ -54,6 +54,8 @@ import { createTurnNotifier } from './turn-notifications.js';
 import { DEFAULT_RECORDING_STORAGE_GIB } from '../shared/session.js';
 import { initSkillsPath } from './skills.js';
 import { initUvRuntime } from './plugins/uv-runtime.js';
+import { initLocalDictation } from './dictation-local.js';
+import { dictationMicrophoneOwner } from './dictation.js';
 import { initPetLibrary } from './pet-library.js';
 import { refreshPetOverlayAppearance, shutdownPetOverlay, startPetOverlay } from './pet-overlay.js';
 import { shownTheme, watchSystemTheme } from './theme.js';
@@ -489,6 +491,7 @@ void app.whenReady().then(async () => {
   if (windowActivation.isDisabled()) return;
   initControlApiPath(userData);
   initUvRuntime(userData);
+  initLocalDictation(userData, (url, init) => net.fetch(url as string, init), app.getPreferredSystemLanguages()[0] ?? 'en');
   // Bundled pet packages: the packaged app's resources, or the repository's pets/ folder in dev.
   try { await initPetLibrary(userData, app.isPackaged ? path.join(process.resourcesPath, 'pets') : path.join(app.getAppPath(), 'pets')); }
   catch (error) { logWarn(`Pet library unavailable: ${error instanceof Error ? error.message : String(error)}`); }
@@ -811,8 +814,10 @@ void app.whenReady().then(async () => {
     });
   });
 
-  // Deny every permission request; the UI needs none of them.
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  // Deny every permission request but one: the microphone, to the window whose dictation is recording.
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(permission === 'media' && contents === dictationMicrophoneOwner() &&
+      (details as { mediaTypes?: string[] }).mediaTypes?.join() === 'audio'));
 
   // From here on a second launch may safely focus/recreate the window: renderer security policy
   // is installed and the renderer's fixed IPC methods already have handlers before it can load.

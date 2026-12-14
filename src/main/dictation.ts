@@ -1,11 +1,11 @@
 /**
- * Opt-in speech-to-text for Windows. It uses Windows' own dictation engine
- * (Windows.Media.SpeechRecognition, which Windows runs online when the person's
- * "Online speech recognition" setting is on), else the offline System.Speech
- * recognizer. CoS saves no audio and sends none anywhere; only recognized text
- * reaches our own renderer.
+ * Opt-in speech-to-text for Windows. The on-device model in `dictation-local.ts` runs when it can; the
+ * window records for it and sends the audio here. Until it is downloaded, and where it cannot run,
+ * Windows' own dictation engine is used (Windows.Media.SpeechRecognition, which Windows runs online
+ * when the person's "Online speech recognition" setting is on), else the offline System.Speech
+ * recognizer. CoS saves no audio and sends none anywhere; only recognized text reaches our renderer.
  *
- * This process is spawned only when the user clicks the microphone. The child
+ * The Windows process is spawned only when the user clicks the microphone. The child
  * event loop never reads stdin (a synchronous Windows Console reader can block
  * recognition events). It watches the owning app PID so a crash or forced quit
  * cannot leave the microphone listening; only an explicit Stop allows grace.
@@ -18,6 +18,10 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DictationEvent } from '../shared/dictation.js';
 import { parseDictationEvent } from '../shared/dictation.js';
+import {
+  disposeLocalDictation, downloadLocalDictation, localDictationState, openLocalSession, type LocalSession
+} from './dictation-local.js';
+import { logWarn } from './logger.js';
 
 const SCRIPT = [
   "$ErrorActionPreference='Stop'",
@@ -195,20 +199,62 @@ type OwnedProcess = {
   killTimeout: NodeJS.Timeout | null;
   /** Created on Stop; the recognizer polls for it, then finishes the phrase in progress. */
   stopFile: string;
+  /** The last `listening` status, sent again while the better model downloads. */
+  listening?: DictationEvent;
 };
+
+type LocalRecording = { owner: WebContents; session: LocalSession; end: () => void; stopTimeout: NodeJS.Timeout | null };
 
 /** Time the recognizer gets to report the last phrase after Stop before it is ended. */
 const STOP_GRACE_MS = 4_000;
+/** The first recording after a start also waits for the model to load. */
+const LOCAL_STOP_GRACE_MS = 15_000;
+
+let recording: WebContents | null = null;
+/** The window that may open the microphone now: only while its own on-device recording runs. */
+export function dictationMicrophoneOwner(): WebContents | null { return recording; }
 
 /** Separate registration to keep the main IPC allowlist fixed and narrow. */
 export function registerDictationIpc(getWindow: () => BrowserWindow | null): void {
   let active: OwnedProcess | null = null;
+  let local: LocalRecording | null = null;
+  /** Shown beside a Windows recording while the better model is fetched. */
+  let download: number | 'failed' | null = null;
 
   const send = (row: OwnedProcess, event: DictationEvent): void => {
     const window = getWindow();
     if (active !== row || !window || window.isDestroyed() || window.webContents !== row.owner ||
       row.owner.isDestroyed()) return;
-    row.owner.send('dictation:event', event);
+    if (event.type === 'status' && event.status === 'listening') {
+      row.listening = event;
+      row.owner.send('dictation:event', download === null ? event : { ...event, download });
+    } else row.owner.send('dictation:event', event);
+  };
+  const startLocal = (owner: WebContents): void => {
+    const deliver = (value: DictationEvent | null): void => {
+      const window = getWindow();
+      if (value && window && !window.isDestroyed() && window.webContents === owner && !owner.isDestroyed())
+        owner.send('dictation:event', value);
+    };
+    const end = (): void => {
+      if (local !== row) return;
+      if (row.stopTimeout) clearTimeout(row.stopTimeout);
+      row.session.close();
+      local = null;
+      recording = null;
+      deliver({ type: 'status', status: 'stopped' });
+    };
+    const row: LocalRecording = { owner, end, stopTimeout: null, session: openLocalSession(message => {
+      if (local !== row) return;
+      if (message.type === 'stopped') end();
+      else if (message.type === 'failed') {
+        deliver({ type: 'error', message: 'Voice recognition could not start. Click the microphone again to use Windows dictation.' });
+        end();
+      } else deliver(parseDictationEvent(JSON.stringify({ type: message.type, text: message.text })));
+    }) };
+    local = row;
+    recording = owner;
+    owner.once('destroyed', end);
   };
   const stop = (row: OwnedProcess): void => {
     if (row.stopping) return;
@@ -220,7 +266,14 @@ export function registerDictationIpc(getWindow: () => BrowserWindow | null): voi
     row.killTimeout.unref();
   };
 
+  ipcMain.handle('dictation:audio', async (event, samples: unknown) => {
+    // Half a second at most; the window sends 128 ms at a time.
+    if (local && !local.stopTimeout && event.sender === local.owner &&
+      samples instanceof Float32Array && samples.length <= 8_000) local.session.audio(samples);
+    return { ok: true as const, data: undefined };
+  });
   app.once('before-quit', () => {
+    disposeLocalDictation();
     if (!active) return;
     // An unref'ed Stop grace timer cannot be relied on once Electron quits.
     // Terminate the child synchronously; the PID watcher covers app crashes.
@@ -238,8 +291,19 @@ export function registerDictationIpc(getWindow: () => BrowserWindow | null): voi
       return { ok: false as const, error: 'Dictation can only start from the CoS window' };
     if (process.platform !== 'win32')
       return { ok: false as const, error: 'Microphone dictation currently requires Windows' };
-    if (active)
+    if (active || local)
       return { ok: false as const, error: 'Dictation is already running' };
+    const voice = localDictationState();
+    if (voice === 'ready') {
+      try { startLocal(event.sender); } catch {
+        return { ok: false as const, error: 'Voice recognition could not start. Click the microphone again to use Windows dictation.' };
+      }
+      return { ok: true as const, data: { status: 'starting' as const, capture: true } };
+    }
+    download = voice === 'unsupported' ? null : downloadLocalDictation(state => {
+      download = state;
+      if (active?.listening && !active.stopping) send(active, active.listening);
+    }, error => logWarn(`voice model: ${error.message}`));
     const stopFile = path.join(os.tmpdir(), `cos-dictation-${process.pid}-${randomUUID()}.stop`);
     const script = SCRIPT.replace('__COS_PARENT_PID__', String(process.pid))
       .replace('__COS_STOP_FILE__', () => stopFile.replaceAll("'", "''"));
@@ -295,6 +359,12 @@ export function registerDictationIpc(getWindow: () => BrowserWindow | null): voi
     if (!window || window.isDestroyed() || event.sender !== window.webContents)
       return { ok: false as const, error: 'Dictation is not owned by this window' };
     if (active) stop(active);
+    if (local && !local.stopTimeout) {
+      recording = null;
+      local.stopTimeout = setTimeout(local.end, LOCAL_STOP_GRACE_MS);
+      local.stopTimeout.unref();
+      local.session.stop();
+    }
     return { ok: true as const, data: undefined };
   });
 }

@@ -4390,5 +4390,9 @@
   "Gemini model": "Modelo do Gemini",
   "Gemini finished.": "O Gemini terminou.",
   "Own quiet Edge window": "Janela própria e silenciosa do Edge",
-  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "O Gemini trabalha em uma janela separada do Edge que fica atrás das suas outras janelas, então este app nunca troca suas abas nem traz o Edge para a frente. Ela tem um perfil próprio: entre no Google nela uma vez, quando o app mostrar. Desligado: o Gemini usa seu próprio navegador, trazido para a frente enquanto trabalha."
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "O Gemini trabalha em uma janela separada do Edge que fica atrás das suas outras janelas, então este app nunca troca suas abas nem traz o Edge para a frente. Ela tem um perfil próprio: entre no Google nela uma vez, quando o app mostrar. Desligado: o Gemini usa seu próprio navegador, trazido para a frente enquanto trabalha.",
+  "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "Baixando um reconhecimento de voz melhor ({0}%). Até ficar pronto, o ditado do Windows é usado.",
+  "Better voice recognition is ready. Click the microphone again to use it.": "O reconhecimento de voz melhor está pronto. Clique no microfone novamente para usá-lo.",
+  "Better voice recognition could not be downloaded. Using Windows dictation.": "Não foi possível baixar o reconhecimento de voz melhor. Usando o ditado do Windows.",
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "O reconhecimento de voz não pôde iniciar. Clique no microfone novamente para usar o ditado do Windows."
 }

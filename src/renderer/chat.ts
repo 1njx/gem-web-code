@@ -68,6 +68,7 @@ import type { InputImage, InputAttachment, InputAutomation } from '../shared/inp
 import { authoredTextOf, injectableAttachments, queuedFollowup, MAX_INPUT_IMAGES } from '../shared/input.js';
 import type { InputArgs, InputEntry } from '../main/session/input.js';
 import type { DictationEvent } from '../shared/dictation.js';
+import { captureMicrophone } from './dictation-capture.js';
 import { PROJECT_COLORS, type LocalProject, type ProjectColor } from '../shared/projects.js';
 import type { TaskProgress } from '../shared/task-progress.js';
 import type { RunningExecProcess } from '../shared/background-exec.js';
@@ -678,6 +679,7 @@ type DictationBridge = {
   dictationSupported?: boolean;
   startDictation?: () => Promise<unknown> | unknown;
   stopDictation?: () => Promise<unknown> | unknown;
+  sendDictationAudio?: (samples: Float32Array) => void;
   onDictationEvent?: (listener: (event: DictationEvent) => void) => (() => void) | void;
 };
 type DictationSession = {
@@ -687,6 +689,8 @@ type DictationSession = {
   rendered: string;
   committed: string;
   stopping: boolean;
+  /** This window records for the on-device model, whose finals are each a new utterance. */
+  capture?: boolean;
 };
 const dictationBridge: DictationBridge = api;
 let dictation: DictationSession | null = null;
@@ -700,6 +704,12 @@ let dictationStopGuard: number | null = null;
 // Hold-to-talk: Ctrl+Shift+Space held in the composer records; letting go stops it the way the
 // microphone button does, so the phrase in progress is kept and nothing is sent.
 let heldDictation: DictationSession | null = null;
+let releaseCapture: (() => void) | null = null;
+
+function releaseMicrophone(): void {
+  releaseCapture?.();
+  releaseCapture = null;
+}
 
 function clearDictationStopGuard(): void {
   if (dictationStopGuard === null) return;
@@ -711,6 +721,7 @@ function guardDictationStop(): void {
   clearDictationStopGuard();
   // Main normally sends status:stopped, but a native launch failure can exit
   // before that event. Never leave the microphone button disabled forever.
+  const wait = releaseCapture || dictation?.capture ? 16_000 : 5_500;
   dictationStopGuard = window.setTimeout(() => {
     dictationStopGuard = null;
     if (dictation?.stopping) {
@@ -722,7 +733,7 @@ function guardDictationStop(): void {
       if (dictationPhase !== 'error') { dictationPhase = 'idle'; dictationNotice = ''; }
     } else return;
     paintDictation();
-  }, 5_500);
+  }, wait);
 }
 
 function dictationAvailable(): boolean {
@@ -768,6 +779,7 @@ function dictationReplyError(reply: unknown): string | null {
 function completedDictation(session: DictationSession, message = ''): void {
   if (dictation !== session) return;
   clearDictationStopGuard();
+  releaseMicrophone();
   dictation = null;
   dictationPhase = 'idle';
   dictationNotice = message;
@@ -788,6 +800,7 @@ function retireDictation(): void {
   dictationPhase = 'stopping';
   dictationNotice = 'Stopping dictation…';
   guardDictationStop();
+  releaseMicrophone();
   paintDictation();
   if (!session.stopping) stopDictationBestEffort();
 }
@@ -832,10 +845,12 @@ function onDictationEvent(event: DictationEvent): void {
     // Accept both cumulative final transcripts and segment-by-segment final chunks.
     const chunk = event.text;
     const previous = session.committed;
-    session.committed = chunk === previous || previous && chunk.startsWith(previous) ? chunk :
-      previous.endsWith(chunk) ? previous : joinedDictation(previous, chunk);
+    session.committed = session.capture ? joinedDictation(previous, chunk) :
+      chunk === previous || previous && chunk.startsWith(previous) ? chunk :
+        previous.endsWith(chunk) ? previous : joinedDictation(previous, chunk);
     dictatedText(session, session.committed);
   } else if (event.type === 'error') {
+    releaseMicrophone();
     dictation = null;
     dictationRetiring = true;
     dictationPhase = 'error';
@@ -849,6 +864,9 @@ function onDictationEvent(event: DictationEvent): void {
     if (!session.stopping) {
       dictationPhase = ['starting', 'initializing', 'requesting'].includes(status) ? 'starting' : 'listening';
       dictationNotice = dictationPhase === 'starting' ? 'Preparing microphone…'
+        : event.download === 'failed' ? 'Better voice recognition could not be downloaded. Using Windows dictation.'
+        : event.download === 100 ? 'Better voice recognition is ready. Click the microphone again to use it.'
+        : event.download !== undefined ? t('Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.', [event.download])
         : event.engine === 'legacy' ? 'Listening with basic accuracy. For punctuation and better results, turn on online speech recognition in Windows settings.'
           : 'Listening…';
       paintDictation();
@@ -864,6 +882,7 @@ async function toggleDictation(): Promise<void> {
     dictationPhase = 'stopping';
     dictationNotice = 'Finishing dictation…';
     guardDictationStop();
+    releaseMicrophone();
     paintDictation();
     try {
       const reply = await dictationBridge.stopDictation?.();
@@ -910,15 +929,31 @@ async function toggleDictation(): Promise<void> {
       dictationPhase = 'starting';
       dictationNotice = 'Preparing microphone…';
       paintDictation();
+      const data = (result as { data?: { capture?: boolean } } | undefined)?.data;
+      if (data?.capture) await recordDictation(session);
     }
   } catch (error) {
     if (dictation === session) {
+      releaseMicrophone();
+      stopDictationBestEffort();
       dictation = null;
       dictationPhase = 'error';
       dictationNotice = dictationMessage(error);
       paintDictation();
     }
   }
+}
+
+/** The on-device model hears nothing by itself: this window records and passes the audio to it. */
+async function recordDictation(session: DictationSession): Promise<void> {
+  session.capture = true;
+  const release = await captureMicrophone(samples => dictationBridge.sendDictationAudio?.(samples));
+  // Stopped or navigated away while the microphone opened.
+  if (dictation !== session || session.stopping) { release(); return; }
+  releaseCapture = release;
+  dictationPhase = 'listening';
+  dictationNotice = 'Listening…';
+  paintDictation();
 }
 
 export function initComposerDictation(): void {

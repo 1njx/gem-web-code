@@ -4218,5 +4218,9 @@
   "Gemini model": "Gemini 模型",
   "Gemini finished.": "Gemini 已完成。",
   "Own quiet Edge window": "专用的安静 Edge 窗口",
-  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini 在一个单独的 Edge 窗口中工作，该窗口始终位于其他窗口之后，因此本应用不会切换你的标签页，也不会把 Edge 调到前台。它有自己的个人资料：当应用显示它时，在其中登录一次 Google。关闭：Gemini 使用你自己的浏览器，并在工作时将其调到前台。"
+  "Gemini works in a separate Edge window that stays behind your other windows, so this app never switches your tabs or brings Edge to the front. It has its own profile: sign in to Google there once, when the app shows it. Off: Gemini uses your own browser, brought to the front while it works.": "Gemini 在一个单独的 Edge 窗口中工作，该窗口始终位于其他窗口之后，因此本应用不会切换你的标签页，也不会把 Edge 调到前台。它有自己的个人资料：当应用显示它时，在其中登录一次 Google。关闭：Gemini 使用你自己的浏览器，并在工作时将其调到前台。",
+  "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "正在下载更好的语音识别（{0}%）。下载完成前使用 Windows 听写。",
+  "Better voice recognition is ready. Click the microphone again to use it.": "更好的语音识别已就绪。再次点击麦克风即可使用。",
+  "Better voice recognition could not be downloaded. Using Windows dictation.": "无法下载更好的语音识别。正在使用 Windows 听写。",
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "语音识别无法启动。再次点击麦克风以使用 Windows 听写。"
 }

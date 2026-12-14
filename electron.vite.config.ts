@@ -12,7 +12,12 @@ export default defineConfig({
     // rather than being inlined by the bundler.
     plugins: [externalizeDepsPlugin()],
     build: {
-      rollupOptions: { input: resolve(__dirname, 'src/main/index.ts') }
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          'dictation-worker': resolve(__dirname, 'src/main/dictation-worker.ts')
+        }
+      }
     }
   },
   preload: {
