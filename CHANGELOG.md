@@ -9,6 +9,34 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.10] — Dictation runs on your PC, and Gemini takes images and files
+
+### Added
+
+- **On-device dictation (Windows x64).** The microphone now runs NVIDIA Parakeet TDT 0.6b v3
+  (CC-BY-4.0) through sherpa-onnx (Apache-2.0) on the PC. It is much more accurate than Windows
+  dictation, adds punctuation and shows the text live while you speak. It needs no account, key or
+  setup, and the audio never leaves the PC. The first click on the microphone downloads the model
+  once (about 680 MB, checked by size and SHA-256); Windows dictation is used until it is ready. The
+  model runs on Windows x64 and in its European system languages (Bulgarian, Czech, Danish, German,
+  Greek, English, Spanish, Estonian, Finnish, French, Croatian, Hungarian, Italian, Lithuanian,
+  Latvian, Maltese, Dutch, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Swedish,
+  Ukrainian); other languages such as Chinese, Japanese and Korean stay with Windows dictation. It
+  holds about 1 GB of memory while in use and is unloaded after 10 minutes without dictation.
+- **Gemini takes images and files.** A message to Gemini now carries the composer's pictures and
+  documents: the app reads the staged files and the Gemini page attaches them through Gemini's own
+  hidden upload fields, waiting for each upload to finish before it sends.
+
+### Changed
+
+- **Gemini turns survive app restarts.** On Windows the Cloudflare quick tunnel is left running when
+  the app quits, and the next start takes it over with the same local port and path tokens, so
+  restarting or updating the app no longer makes Gemini re-add it. It runs detached from a copy in
+  the app's data folder and writes to a log file there. Gemini sends that are on their way are saved
+  and followed again after a restart, and the page reports its answer again while the app is down.
+- **The connection popover shows yellow, not red, while something is still connecting**, with a
+  spinning ring on the dot.
+
 ## [2.3.9] — Gemini works quietly in its own window
 
 ### Added
