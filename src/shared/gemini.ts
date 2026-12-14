@@ -83,6 +83,8 @@ export interface GeminiStatus {
   pluginsAutoFill?: { id: string; at: number; retryAt?: number | null } | null;
   /** When Gemini last listed this app's tools in this run (null: never). */
   toolsListedAt?: number | null;
+  /** When this app's Plugins server last got a request this run (any client); the renderer's cached state lags it. */
+  pluginsSeenAt?: number | null;
   /** Gemini's current Core address (fingerprint) and since when, this run. */
   address?: { urlHash: string; since: number } | null;
   /** The last check that the Core address answers from outside, through the tunnel. */
@@ -153,3 +155,73 @@ export const GEMINI_ERRORS: Record<string, string> = {
   'connect-failed': "Gemini did not finish connecting the app. Check the open Gemini tab, or add the app by hand: click Custom, paste the address, then Next and Connect.",
   'verify-failed': "After adding, Gemini's custom apps did not show exactly one app with this name and address. Check the list in Gemini (delete any extra copy), then press the button again.",
 };
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/**
+ * When Gemini's limit text says the limit ends, in local time: "Limit resets Nov 30, 9:22 PM",
+ * "… until 10:22 PM", "until tomorrow at 1 AM". Null when it names no time.
+ * shortcut: English wording only (the integration needs the English page); widen it when Gemini words it otherwise.
+ */
+export function geminiLimitResetAt(text: string, now = Date.now()): number | null {
+  const clock = /\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b\.?|\b(\d{1,2}):(\d{2})\b/i.exec(text);
+  if (!clock) return null;
+  let hour = Number(clock[1] ?? clock[4]);
+  const minute = Number(clock[2] ?? clock[5] ?? 0);
+  const half = clock[3]?.toLowerCase();
+  if (half) hour = hour % 12 + (half === 'p' ? 12 : 0);
+  if (hour > 23 || minute > 59) return null;
+  const at = new Date(now);
+  at.setHours(hour, minute, 0, 0);
+  const date = new RegExp(`\\b(${MONTHS.join('|')})[a-z]*\\.?\\s+(\\d{1,2})\\b`, 'i').exec(text);
+  const weekday = new RegExp(`\\b(${WEEKDAYS.join('|')})\\b`, 'i').exec(text);
+  if (date) {
+    at.setMonth(MONTHS.indexOf(date[1]!.toLowerCase()), Number(date[2]));
+    // A date without a year more than half a year back is next year's (Dec 31 read in January is not).
+    if (at.getTime() < now - 183 * 86_400_000) at.setFullYear(at.getFullYear() + 1);
+  } else if (/\btomorrow\b/i.test(text)) {
+    at.setDate(at.getDate() + 1);
+  } else if (weekday) {
+    at.setDate(at.getDate() + (WEEKDAYS.indexOf(weekday[1]!.toLowerCase()) - at.getDay() + 7) % 7);
+    if (at.getTime() <= now) at.setDate(at.getDate() + 7);
+  } else if (at.getTime() <= now) {
+    at.setDate(at.getDate() + 1);
+  }
+  return at.getTime();
+}
+
+export interface GeminiLimitNotice {
+  /** The model Gemini limited; null when it did not say. */
+  model: string | null;
+  /** When the limit ends; null when Gemini's words name no time (shown while Gemini still greys the model out). */
+  resetsAt: number | null;
+  /** Gemini's own words. */
+  said: string;
+}
+
+/** Gemini's usage limits still in force: models its picker greys out for a limit, and sends it refused for one. */
+export function geminiLimitNotices(status: GeminiStatus | null, now = Date.now()): GeminiLimitNotice[] {
+  if (!status) return [];
+  const notices = new Map<string, GeminiLimitNotice>();
+  const add = (notice: GeminiLimitNotice) => {
+    const key = notice.model ?? '';
+    const known = notices.get(key);
+    if (!known || (notice.resetsAt ?? 0) > (known.resetsAt ?? 0)) notices.set(key, notice);
+  };
+  const modes = status.catalog?.modes ?? [];
+  for (const mode of modes) {
+    if (mode.available || !mode.note || !/\blimit\b|quota/i.test(mode.note)) continue;
+    const resetsAt = geminiLimitResetAt(mode.note, status.catalog!.observedAt);
+    if (resetsAt === null || resetsAt > now) add({ model: mode.model ?? mode.title, resetsAt, said: mode.note });
+  }
+  for (const command of status.commands) {
+    const said = command.stage === 'failed' ? /^(?:sent; )?usage-limit: ([^]+)$/.exec(command.error ?? '')?.[1] : undefined;
+    const resetsAt = said ? geminiLimitResetAt(said, command.updatedAt) : null;
+    // A refusal that names no time has no end to wait for here; its toast said it.
+    if (!said || resetsAt === null || resetsAt <= now) continue;
+    const mode = modes.find(m => m.id === command.modeId);
+    add({ model: mode ? mode.model ?? mode.title : null, resetsAt, said });
+  }
+  return [...notices.values()].sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity));
+}

@@ -2474,7 +2474,7 @@ it('shows a spinner and what Gemini still waits on beside the connected dot', as
   expect(trigger.classList.contains('is-loading')).toBe(false);
   const gemini = (pluginsHash: string | null) => ({
     pages: 1, signIn: 'signed-in', account: null, selectedMode: null, localized: false, errors: [], quotaLimited: false,
-    catalog: null, commands: [], connectorSeenAt: null, toolsListedAt: Date.now(), address: { urlHash: 'core' },
+    catalog: null, commands: [], connectorSeenAt: null, toolsListedAt: Date.now(), address: { urlHash: 'core', since: Date.now() }, pluginsAutoFill: { id: 'f', at: Date.now() },
     settings: { connectorName: 'Gem Web Code Core', defaultModeId: null, defaultThinkingLevel: null,
       givenUrlHash: 'core', givenPluginsUrlHash: pluginsHash }
   });
@@ -2483,6 +2483,13 @@ it('shows a spinner and what Gemini still waits on beside the connected dot', as
   expect(trigger.classList.contains('is-loading')).toBe(true);
   expect(trigger.classList.contains('is-connected')).toBe(true);
   expect(words()).toBe('Gemini Plugins · waiting');
+  // Gemini reaches Plugins: its own status says so, with no new app state (live 2026-12-14).
+  pushGemini({ ...gemini('plugins'), connectorSeenAt: Date.now(), pluginsSeenAt: Date.now() });
+  expect(trigger.classList.contains('is-loading')).toBe(false);
+  // Not re-added this run (a restart kept the address), an app Gemini has not called yet is ready, not loading.
+  pushGemini({ ...gemini('plugins'), pluginsAutoFill: null });
+  expect(trigger.classList.contains('is-loading')).toBe(false);
+  expect(doc.getElementById('connectionPopoverGeminiPlugins')!.textContent).toBe('Ready');
   // Nothing left to wait on: the dot alone again, also after the next app state.
   pushGemini(gemini(null));
   mounted.push({ ...mounted.state, status: { ...mounted.state.status, state: 'connected' } });

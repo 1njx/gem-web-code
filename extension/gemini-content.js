@@ -446,6 +446,13 @@
     stopped.delete(command.id);
     try {
       if (command.kind === 'inspect-modes') {
+        // A usage limit that should have reset: Gemini's page shows it until it reloads. Never over a draft.
+        if (command.reload && sessionStorage.getItem('clf-reloaded') !== command.id && !dom.composer()?.innerText?.trim()) {
+          sessionStorage.setItem('clf-reloaded', command.id);
+          await result(command, { stage: 'navigating' });
+          location.reload();
+          return;
+        }
         const found = await dom.inspectModes();
         await result(command, found ? { stage: 'completed', modes: found.modes, thinkingLevels: found.thinkingLevels }
           : { stage: 'failed', error: document.querySelector('[data-test-id="bard-mode-menu-button"]') ? 'mode-picker-unreadable' : 'no-model-picker' });

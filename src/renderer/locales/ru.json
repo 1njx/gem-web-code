@@ -4480,5 +4480,8 @@
   "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "Загружается более точное распознавание речи ({0}%). Пока используется диктовка Windows.",
   "Better voice recognition is ready. Click the microphone again to use it.": "Более точное распознавание речи готово. Нажмите на микрофон ещё раз, чтобы использовать его.",
   "Better voice recognition could not be downloaded. Using Windows dictation.": "Не удалось загрузить более точное распознавание речи. Используется диктовка Windows.",
-  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "Не удалось запустить распознавание речи. Нажмите на микрофон ещё раз, чтобы использовать диктовку Windows."
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "Не удалось запустить распознавание речи. Нажмите на микрофон ещё раз, чтобы использовать диктовку Windows.",
+  "Gemini usage limit": "Лимит использования Gemini",
+  "until {0} (in {1})": "до {0} (через {1})",
+  "Hide until it resets": "Скрыть до сброса"
 }

@@ -4222,5 +4222,8 @@
   "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "より高精度な音声認識をダウンロードしています（{0}%）。準備ができるまで Windows の音声入力を使います。",
   "Better voice recognition is ready. Click the microphone again to use it.": "高精度な音声認識の準備ができました。もう一度マイクをクリックすると使えます。",
   "Better voice recognition could not be downloaded. Using Windows dictation.": "高精度な音声認識をダウンロードできませんでした。Windows の音声入力を使います。",
-  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "音声認識を開始できませんでした。もう一度マイクをクリックすると Windows の音声入力を使います。"
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "音声認識を開始できませんでした。もう一度マイクをクリックすると Windows の音声入力を使います。",
+  "Gemini usage limit": "Gemini の使用上限",
+  "until {0} (in {1})": "{0} まで(あと {1})",
+  "Hide until it resets": "リセットまで非表示"
 }

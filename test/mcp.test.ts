@@ -1231,7 +1231,7 @@ describe('surface boundaries', () => {
     const texts = gemini.content.filter((part: { type: string }) => part.type === 'text');
     expect(texts).toHaveLength(1);
     expect(texts[0].text).toContain('proof-token: gemini-1234');
-    expect(texts[0].text).toContain('Recorded under Gemini activity');
+    expect(texts[0].text).toContain('(Gem Web Code recorded this call.)');
     expect(texts[0].text).not.toContain('Identity notice');
     // Every other client keeps the existing ChatGPT behavior exactly.
     const other = (await post('openai-mcp/1.0')).result;

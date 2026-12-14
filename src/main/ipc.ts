@@ -99,7 +99,7 @@ import { CHATGPT_PROJECT_ID, PROJECT_COLORS } from '../shared/projects.js';
 import { chatgptProjectChoices } from './chatgpt-project-catalog.js';
 import { bridgePortSelection } from './bridge-ports.js';
 import { clearAllGoalSwitches, draftTaskPlan, listGoalModels, MODEL_PAGE_SIZE, retireGoalDrafts, goalBackendFor, goalSwitchFor, setGoalSwitchNow, setGoalReplyActiveNow, setGoalObjectiveNow } from './goal.js';
-import { forgetExposedSurface, lastMcpClientRequestAt, lastMcpClientToolCallAt, lastMcpClientToolsListAt, tunnelProbeHeaders } from './mcp/server.js';
+import { forgetExposedSurface, lastMcpClientRequestAt, lastRequestAt, lastMcpClientToolCallAt, lastMcpClientToolsListAt, tunnelProbeHeaders } from './mcp/server.js';
 import { runningToolActivity } from './mcp/call-context.js';
 import { onBackgroundExecChange, runningExecProcesses, stopExecProcess } from './codex/ownership.js';
 import { keychainNoticeReady } from './keychain-notice.js';
@@ -2186,7 +2186,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
   });
   handle('chatModels:get', async () => getChatModels());
   // Gemini web provider (src/main/gemini.ts). Inputs are validated there; results report what the page proved.
-  handle('gemini:status', async () => ({ ...geminiStatus(), connectorSeenAt: lastMcpClientRequestAt('gemini'), toolCallSeenAt: lastMcpClientToolCallAt('gemini'), toolsListedAt: lastMcpClientToolsListAt('gemini') }));
+  handle('gemini:status', async () => ({ ...geminiStatus(), connectorSeenAt: lastMcpClientRequestAt('gemini'), toolCallSeenAt: lastMcpClientToolCallAt('gemini'), toolsListedAt: lastMcpClientToolsListAt('gemini'), pluginsSeenAt: lastRequestAt('plugins') }));
   handle('gemini:send', async (payload) => {
     const { attachments, images, ...request } = (payload ?? {}) as Parameters<typeof queueGeminiSend>[0] & { attachments?: unknown; images?: unknown };
     let files: GeminiFile[] = [];
@@ -2946,7 +2946,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, quitToInstall
   let geminiPush: ReturnType<typeof setTimeout> | null = null;
   const pushGeminiSoon = (): void => {
     if (geminiPush) return;
-    geminiPush = setTimeout(() => { geminiPush = null; push('gemini:changed', { ...geminiStatus(), connectorSeenAt: lastMcpClientRequestAt('gemini'), toolCallSeenAt: lastMcpClientToolCallAt('gemini'), toolsListedAt: lastMcpClientToolsListAt('gemini') }); }, 250);
+    geminiPush = setTimeout(() => { geminiPush = null; push('gemini:changed', { ...geminiStatus(), connectorSeenAt: lastMcpClientRequestAt('gemini'), toolCallSeenAt: lastMcpClientToolCallAt('gemini'), toolsListedAt: lastMcpClientToolsListAt('gemini'), pluginsSeenAt: lastRequestAt('plugins') }); }, 250);
     geminiPush.unref?.();
   };
   // "Add it in Gemini for me" opens Gemini's custom apps in the default browser, in front: that one page only.

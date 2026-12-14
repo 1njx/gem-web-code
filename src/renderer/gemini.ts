@@ -6,9 +6,9 @@
  */
 import type { AppApi } from '../preload/index.js';
 import type { AppState } from '../shared/types.js';
-import { GEMINI_ERRORS, geminiUrlFingerprint, type GeminiCommandSummary, type GeminiStatus } from '../shared/gemini.js';
+import { GEMINI_ERRORS, geminiLimitNotices, geminiUrlFingerprint, type GeminiCommandSummary, type GeminiStatus } from '../shared/gemini.js';
 import { el, icon } from './dom.js';
-import { onLanguageChange, t, tn } from './i18n.js';
+import { currentLanguage, onLanguageChange, t, tn } from './i18n.js';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -380,6 +380,48 @@ export function paintGeminiConnector(state: AppState): void {
   byId('geminiCopyUrl').dataset.url = url ?? '';
 }
 
+let limitTimer: number | undefined;
+/** Limits hidden by hand, by model and reset time: a new limit shows again. */
+const hiddenLimits = new Set<string>();
+
+/**
+ * Above the composer while Gemini has a usage limit: which model, and when it resets. It goes by
+ * itself at the reset; the only timer runs while it shows.
+ */
+export function paintGeminiLimitLine(status: GeminiStatus | null, now = Date.now()): void {
+  const line = document.getElementById('geminiLimitLine');
+  if (!line) return;
+  window.clearTimeout(limitTimer);
+  const key = (n: { model: string | null; resetsAt: number | null; said: string }) => `${n.model}|${n.resetsAt ?? n.said}`;
+  const notices = geminiLimitNotices(status, now).filter(n => !hiddenLimits.has(key(n)));
+  line.hidden = !notices.length;
+  if (!notices.length) return;
+  const until = (at: number): string => {
+    const sameDay = new Date(at).toDateString() === new Date(now).toDateString();
+    const clock = new Date(at).toLocaleString(currentLanguage(), sameDay
+      ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
+    const left = minutes < 60 ? t('{0} min', [minutes]) : `${t('{0}h', [Math.floor(minutes / 60)])} ${t('{0}m', [minutes % 60])}`;
+    return t('until {0} (in {1})', [clock, left]);
+  };
+  // Models that reset together share one time ("Everyday help, Deeper analysis until 12:22 AM").
+  const byTime = new Map<string, string[]>();
+  for (const n of notices) {
+    const when = n.resetsAt === null ? n.said : until(n.resetsAt);
+    byTime.set(when, [...byTime.get(when) ?? [], ...n.model ? [n.model] : []]);
+  }
+  const parts = [...byTime].map(([when, models]) => [models.join(', '), when].filter(Boolean).join(' '));
+  byId('geminiLimitText').textContent = [t('Gemini usage limit'), ...parts].join(' · ');
+  line.title = notices.map(n => n.said).join('\n');
+  const hide = byId<HTMLButtonElement>('geminiLimitHide');
+  if (!hide.firstChild) hide.append(icon('i-x'));
+  hide.title = t('Hide until it resets'); hide.setAttribute('aria-label', t('Hide until it resets'));
+  hide.onclick = () => { for (const n of notices) hiddenLimits.add(key(n)); paintGeminiLimitLine(geminiState); };
+  // The countdown moves each minute, and the line goes at the first reset.
+  const next = Math.min(60_000 - now % 60_000, ...notices.flatMap(n => n.resetsAt === null ? [] : [n.resetsAt - now + 50]));
+  limitTimer = window.setTimeout(() => paintGeminiLimitLine(geminiState), Math.max(1000, next));
+}
+
 export function initGemini(api: AppApi, toast: (message: string) => void, hooks?: GeminiSetupHooks): void {
   let last: GeminiStatus | null = null;
   // A reply without a status (an older main process, a harness) leaves the page as it is.
@@ -389,6 +431,7 @@ export function initGemini(api: AppApi, toast: (message: string) => void, hooks?
     geminiState = status;
     paintGemini(status);
     paintGeminiSetup();
+    paintGeminiLimitLine(status);
     hooks?.onStatus?.();
   };
   initGeminiSetup(api, toast, hooks);
@@ -399,6 +442,7 @@ export function initGemini(api: AppApi, toast: (message: string) => void, hooks?
   onLanguageChange(() => {
     if (last) paintGemini(last);
     if (appState) paintGeminiConnector(appState);
+    paintGeminiLimitLine(last);
   });
   byId('geminiRefreshModels').closest('section')?.parentElement?.addEventListener('pointerenter', () => { if (last) paintGemini(last); });
 

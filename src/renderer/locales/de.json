@@ -4308,5 +4308,8 @@
   "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "Bessere Spracherkennung wird heruntergeladen ({0} %). Bis sie bereit ist, wird die Windows-Diktierfunktion verwendet.",
   "Better voice recognition is ready. Click the microphone again to use it.": "Die bessere Spracherkennung ist bereit. Klicke erneut auf das Mikrofon, um sie zu verwenden.",
   "Better voice recognition could not be downloaded. Using Windows dictation.": "Die bessere Spracherkennung konnte nicht heruntergeladen werden. Die Windows-Diktierfunktion wird verwendet.",
-  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "Die Spracherkennung konnte nicht starten. Klicke erneut auf das Mikrofon, um die Windows-Diktierfunktion zu verwenden."
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "Die Spracherkennung konnte nicht starten. Klicke erneut auf das Mikrofon, um die Windows-Diktierfunktion zu verwenden.",
+  "Gemini usage limit": "Gemini-Nutzungslimit",
+  "until {0} (in {1})": "bis {0} (in {1})",
+  "Hide until it resets": "Bis zum Zurücksetzen ausblenden"
 }

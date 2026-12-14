@@ -4222,5 +4222,8 @@
   "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "더 나은 음성 인식을 다운로드하는 중입니다({0}%). 준비될 때까지 Windows 받아쓰기를 사용합니다.",
   "Better voice recognition is ready. Click the microphone again to use it.": "더 나은 음성 인식이 준비되었습니다. 마이크를 다시 클릭하면 사용합니다.",
   "Better voice recognition could not be downloaded. Using Windows dictation.": "더 나은 음성 인식을 다운로드하지 못했습니다. Windows 받아쓰기를 사용합니다.",
-  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "음성 인식을 시작하지 못했습니다. 마이크를 다시 클릭하면 Windows 받아쓰기를 사용합니다."
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "음성 인식을 시작하지 못했습니다. 마이크를 다시 클릭하면 Windows 받아쓰기를 사용합니다.",
+  "Gemini usage limit": "Gemini 사용 한도",
+  "until {0} (in {1})": "{0}까지({1} 후)",
+  "Hide until it resets": "재설정될 때까지 숨기기"
 }

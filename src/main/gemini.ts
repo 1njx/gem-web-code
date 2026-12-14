@@ -17,7 +17,7 @@ import { readDurable, writeDurableSoon } from './durable.js';
 import { logInfo, logWarn } from './logger.js';
 import { recordChatObservations, type ChatObservation } from './session/recorder.js';
 import { GEMINI_NATIVE_ID, PROVIDERS, geminiConversationKey } from '../shared/providers.js';
-import { GEMINI_ERRORS, GEMINI_MAX_FILES, GEMINI_MAX_FILE_BYTES, GEMINI_MAX_TOTAL_BYTES, GEMINI_TUNNEL_WAIT_MS, geminiUrlFingerprint, type GeminiFile, type GeminiCommandSummary, type GeminiMode, type GeminiStatus, type GeminiThinkingLevel } from '../shared/gemini.js';
+import { GEMINI_ERRORS, GEMINI_MAX_FILES, GEMINI_MAX_FILE_BYTES, GEMINI_MAX_TOTAL_BYTES, GEMINI_TUNNEL_WAIT_MS, geminiLimitResetAt, geminiUrlFingerprint, type GeminiFile, type GeminiCommandSummary, type GeminiMode, type GeminiStatus, type GeminiThinkingLevel } from '../shared/gemini.js';
 
 export const PAGE_LIVE_MS = 60_000;
 const QUEUE_MS = 3 * 60_000;
@@ -109,6 +109,21 @@ export const MAX_RECOVERIES = 4;
 export const RECOVERY_PROMPT = 'Your last reply stopped before it finished, most likely because one tool call was too long ' +
   'to write in one go. Continue the task from where it stopped. First check what is already done instead of redoing it, ' +
   'then write any long script or file in several smaller tool calls (about 150 lines each, adding to it piece by piece).';
+
+/**
+ * Gemini stops a reply after about a dozen rounds of tool calls and asks the person to "Reply continue"
+ * (live 2026-12-14: 8 of 21 Roblox turns ended that way, at 10 to 13 rounds each, from 8 to 65 calls).
+ */
+export const CONTINUE_PROMPT = 'continue. You stopped because Gemini limits how many tool calls one reply can make; ' +
+  'the app sends this for you, so never ask me to say continue. Finish everything left from my request: first check what ' +
+  'is already done instead of redoing it, and put independent tool calls (reads, searches) in the same step.';
+
+/** Whether a finished reply stopped at Gemini's tool-call limit or asks to be told to continue. */
+export function geminiAskedToContinue(answer: string): boolean {
+  // shortcut: English wording only, the way Gemini wrote it live; add other languages if a person sees one.
+  return /\b(reply|say|type|send|tell me)\W{0,4}continue\b/i.test(answer) ||
+    /\btool[- ]?calls?\W{0,3}(cap|limit|budget)\b|\b(tool[- ]?calls?|tool[- ]call budget) (ran|run|running) out\b|\bran out of tool[- ]?calls?\b/i.test(answer);
+}
 
 /** An answer to Gemini's tool approval card, pressed by the page: Allow once or Don't allow. */
 export type GeminiApprovalChoice = 'once' | 'deny';
@@ -353,9 +368,22 @@ function wire(command: Command): Record<string, unknown> {
   };
 }
 
+/** When the app last reloaded a page to read a model whose usage limit should have reset. */
+let limitReloadAt = -Infinity;
+/**
+ * A model greyed out for a usage limit whose named reset has passed: Gemini's page keeps showing
+ * the limit until it reloads (live 2026-12-14: still greyed out 50 min after "Limit resets 12:22 AM").
+ */
+function limitPassed(now: number): boolean {
+  return !!catalog?.modes.some(mode => !mode.available && !!mode.note && /\blimit\b|quota/i.test(mode.note) &&
+    (geminiLimitResetAt(mode.note, catalog!.observedAt) ?? Infinity) <= now);
+}
+
 /** An idle signed-in page reads the models by itself when none are saved or they are stale: one read at a time, none during backoff. */
 function modesWanted(page: Snapshot, now: number): boolean {
   if (page.signIn !== 'signed-in' || !page.composerReady || page.generating) return false;
+  // A reset that passed is read at once on a reloaded page, at most every 15 min if Gemini still shows the limit.
+  if (limitPassed(now) && now - limitReloadAt >= MODES_LIMITED_STALE_MS && !commands.some(c => !settled(c))) return true;
   // A list saved before levels were read per model (2.2.17 and older) is read again; a newer one that
   // missed one model's levels waits for the usual 24 h, so a model that will not switch is not retried on every report.
   const levelsKnown = catalog?.modes.some(mode => Array.isArray(mode.levels));
@@ -397,8 +425,10 @@ export function observeGeminiPage(body: unknown, now = Date.now()): { ok: boolea
     Object.assign(command, { stage: 'queued', watch: true, reload: false, preferTab: tab, tab: null, updatedAt: now });
   }
   if (modesWanted(snapshot, now)) {
-    logInfo(`gemini: reading Gemini's models (${catalog ? 'saved list older than 24 h' : 'no saved list'})`);
-    newCommand('inspect-modes', { openPage: false }, now);
+    const reload = limitPassed(now);
+    if (reload) limitReloadAt = now;
+    logInfo(`gemini: reading Gemini's models (${reload ? 'a usage limit should have reset; reloading the page first' : catalog ? 'saved list is stale' : 'no saved list'})`);
+    newCommand('inspect-modes', { openPage: false, ...(reload ? { reload: true } : {}) }, now);
   }
   const live = livePages(now);
   const handed: Array<Record<string, unknown>> = [];
@@ -600,6 +630,13 @@ export async function completeGeminiCommand(body: unknown, now = Date.now()): Pr
     command.answerChars = (result.answer ?? '').length;
     await recordTurn(command, conversationId, result.turnId ?? null, result.answer ?? '', null, result.answerHtml);
     finish(command, 'completed');
+    // Gemini ran out of tool calls for this reply: the app says "continue" for the person, a few times in a row.
+    const recoveries = command.recoveries ?? 0;
+    if (geminiAskedToContinue(result.answer ?? '') && recoveries < MAX_RECOVERIES) {
+      newCommand('send', { prompt: CONTINUE_PROMPT, conversationId, modeId: command.modeId, thinkingLevel: command.thinkingLevel,
+        connector: command.connector, recoveryOf: command.id, recoveries: recoveries + 1, ...(command.tab !== null ? { preferTab: command.tab } : {}) }, now);
+      logInfo(`gemini: send ${command.id.slice(0, 8)} stopped at Gemini's tool-call limit; continuing (${recoveries + 1} of ${MAX_RECOVERIES})`);
+    }
     changed();
     return { ok: true };
   }
@@ -991,7 +1028,7 @@ export function geminiStatus(now = Date.now()): GeminiStatus {
 }
 
 export function resetGeminiForTests(): void {
-  quietBrowser = null; quietStartedAt = -Infinity; quietShownAt = -Infinity; quietAwaitingSignIn = false; inflightKey = ''; pages.clear(); commands = []; catalog = null; modesFailure = null; autoFills.core = null; autoFills.plugins = null; followedUrl = null; followedPluginsUrl = null; address = null; reach = null; probing = false;
+  limitReloadAt = -Infinity; quietBrowser = null; quietStartedAt = -Infinity; quietShownAt = -Infinity; quietAwaitingSignIn = false; inflightKey = ''; pages.clear(); commands = []; catalog = null; modesFailure = null; autoFills.core = null; autoFills.plugins = null; followedUrl = null; followedPluginsUrl = null; address = null; reach = null; probing = false;
   probeAddress = () => false;
   settings = { ...NO_SETTINGS };
   changed = () => {};

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, initConfigPath, saveConfig } from '../src/main/config.js';
 import { flushDurable, initDurableStore, readDurable, resetDurableForTests, writeDurableSoon } from '../src/main/durable.js';
 import {
-  AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, LOST_SEND_GRACE_MS, MAX_RECOVERIES, RECOVERY_PROMPT, TAB_GONE_MS, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, TUNNEL_WAIT_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, noteGeminiTab, observeGeminiPage,
+  AUTO_FILL_RETRY_MS, AUTO_FILL_TRIES, CONTINUE_PROMPT, LOST_SEND_GRACE_MS, MAX_RECOVERIES, RECOVERY_PROMPT, geminiAskedToContinue, TAB_GONE_MS, answerGeminiApproval, BUSY_OPEN_MS, FILL_OPEN_FALLBACK_MS, GEMINI_PLUGINS_NAME, followGeminiPluginsAddress, REACH_OK_MS, REACH_RETRY_MS, TUNNEL_WAIT_MS, cancelGeminiCommand, completeGeminiCommand, configureGemini, followGeminiAddress, geminiPagesToOpen, geminiStatus, noteGeminiTab, observeGeminiPage,
   queueGeminiFill, queueGeminiSend, requestGeminiModes, resetGeminiForTests, restoreGemini, saveGeminiSettings, sweep,
   QUIET_SHOW_EVERY_MS, QUIET_START_EVERY_MS, geminiUsesQuietBrowser,
 } from '../src/main/gemini.js';
@@ -16,6 +16,11 @@ import { geminiConversationKey, geminiNativeId, providerConversationUrl, provide
 import { chatUrl } from '../src/main/bridge.js';
 
 let dir = '';
+/** Gemini's picker wording for a reset `days` from now ("Dec 16, 12:22 PM"). */
+const resetsIn = (days: number): string => {
+  const at = new Date(Date.now() + days * 24 * 60 * 60_000);
+  return `${at.toLocaleString('en-US', { month: 'short' })} ${at.getDate()}, ${at.toLocaleString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
+};
 const page = (fields: Record<string, unknown> = {}) => ({
   url: 'https://gemini.google.com/app', conversationId: null, signIn: 'signed-in', account: { name: 'Pat', plan: 'Pro' },
   selectedMode: 'Hydrogen', composerReady: true, generating: false, turnCount: 0, errors: [], localized: false, ...fields,
@@ -542,13 +547,28 @@ describe('Gemini models read by themselves', () => {
     const [read] = observeGeminiPage({ tab: 1, snapshot: page() }).commands;
     expect(read).toMatchObject({ kind: 'inspect-modes' });
     // Live 2026-11-26: Gemini greys a used-up model out and names the time it is back instead of the model.
-    const limited = MODES.map(m => m.id === '56fdd199312815e2' ? { ...m, model: null, available: false, note: 'Limit resets Nov 26, 12:22 PM' } : m);
+    const note = `Limit resets ${resetsIn(2)}`;
+    const limited = MODES.map(m => m.id === '56fdd199312815e2' ? { ...m, model: null, available: false, note } : m);
     await completeGeminiCommand({ id: read!.id, tab: 1, stage: 'completed', modes: limited, thinkingLevels: [] });
-    expect(geminiStatus().catalog!.modes[1]).toMatchObject({ model: 'Gemini 4 Hydrogen', available: false, note: 'Limit resets Nov 26, 12:22 PM' });
+    expect(geminiStatus().catalog!.modes[1]).toMatchObject({ model: 'Gemini 4 Hydrogen', available: false, note });
     expect(queueGeminiSend({ prompt: 'hi', modeId: '56fdd199312815e2' })).toEqual({ ok: false, error: 'mode-unavailable' });
     const at = geminiStatus().catalog!.observedAt;
     expect(observeGeminiPage({ tab: 1, snapshot: page() }, at + 14 * 60_000).commands).toEqual([]);
     expect(observeGeminiPage({ tab: 1, snapshot: page() }, at + 15 * 60_000).commands).toEqual([expect.objectContaining({ kind: 'inspect-modes' })]);
+  });
+
+  it('reloads the page to read again once a usage limit should have reset, at most every 15 min', async () => {
+    await loadModes();
+    const [read] = observeGeminiPage({ tab: 1, snapshot: page() }, Date.now() + 24 * 60 * 60_000 + 1).commands;
+    // Live 2026-12-14: Gemini's open page still greyed both models out 50 min after their reset.
+    const limited = MODES.map(m => m.id === '56fdd199312815e2' ? { ...m, available: false, note: `Limit resets ${resetsIn(-1)}` } : m);
+    await completeGeminiCommand({ id: read!.id, tab: 1, stage: 'completed', modes: limited, thinkingLevels: [] });
+    const [reread] = observeGeminiPage({ tab: 1, snapshot: page() }).commands;
+    expect(reread).toMatchObject({ kind: 'inspect-modes', reload: true });
+    await completeGeminiCommand({ id: reread!.id, tab: 1, stage: 'completed', modes: limited, thinkingLevels: [] });
+    // Gemini still shows it after the reload: not again until 15 min later.
+    expect(observeGeminiPage({ tab: 1, snapshot: page() }, Date.now() + 14 * 60_000).commands).toEqual([]);
+    expect(observeGeminiPage({ tab: 1, snapshot: page() }, Date.now() + 15 * 60_000 + 1000).commands).toEqual([expect.objectContaining({ kind: 'inspect-modes', reload: true })]);
   });
 
   it('backs off 10 min after a failed read, shows the failure, and a successful read clears it', async () => {
@@ -761,6 +781,37 @@ describe('Gemini app added again when the tunnel address changes', () => {
     expect(ids).toHaveLength(MAX_RECOVERIES + 1);
     // It names the likely cause, so Gemini checks what is done instead of redoing a long step.
     expect(RECOVERY_PROMPT).toContain('check what is already done');
+  });
+
+  it('says continue by itself when Gemini stops at its tool-call limit, at most MAX_RECOVERIES times in a row', async () => {
+    // Gemini's own words from live replies, and finished ones that must not be continued.
+    expect(geminiAskedToContinue('### Remaining\n\nReply **continue** and I will wire the views.')).toBe(true);
+    expect(geminiAskedToContinue('I hit the tool-call cap right before writing the Luau edits.')).toBe(true);
+    expect(geminiAskedToContinue('It was still publishing when I hit the tool-call limit.')).toBe(true);
+    expect(geminiAskedToContinue('so PlayingDanceId stayed nil before tool calls ran out.')).toBe(true);
+    expect(geminiAskedToContinue('All four updates are applied. Play mode will continue running.')).toBe(false);
+    expect(geminiAskedToContinue('Your ForgeGUI credit balance ran out before the icons queued.')).toBe(false);
+    const queued = queueGeminiSend({ prompt: 'build it' });
+    let id = (queued as { id: string }).id;
+    for (let round = 0; round <= MAX_RECOVERIES; round++) {
+      const [handed] = observeGeminiPage({ tab: 1, snapshot: page() }).commands;
+      expect(handed).toMatchObject({ id, ...(round ? { prompt: CONTINUE_PROMPT, conversationId: '0819834086544111' } : {}) });
+      expect(handed!.reload).toBeUndefined();
+      await completeGeminiCommand({ id, tab: 1, stage: 'sending' });
+      await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: '0819834086544111' });
+      await completeGeminiCommand({ id, tab: 1, stage: 'completed', conversationId: '0819834086544111', answer: 'Done part. Reply **continue** and I will finish.' });
+      const next = geminiStatus().commands.find(c => c.recoveryOf === id);
+      if (round < MAX_RECOVERIES) { expect(next).toMatchObject({ stage: 'queued' }); id = next!.id; }
+      else expect(next).toBeUndefined();
+    }
+    // A reply that finished asks for nothing more.
+    const done = (queueGeminiSend({ prompt: 'small fix' }) as { id: string }).id;
+    observeGeminiPage({ tab: 1, snapshot: page() });
+    await completeGeminiCommand({ id: done, tab: 1, stage: 'sending' });
+    await completeGeminiCommand({ id: done, tab: 1, stage: 'sent', conversationId: '0819834086544111' });
+    await completeGeminiCommand({ id: done, tab: 1, stage: 'completed', conversationId: '0819834086544111', answer: 'All done.' });
+    expect(geminiStatus().commands.find(c => c.recoveryOf === done)).toBeUndefined();
+    expect(CONTINUE_PROMPT).toContain('never ask me to say continue');
   });
 
   it('holds a send while the new tunnel address does not answer from outside yet', () => {

@@ -5743,3 +5743,4 @@ select option::checkmark { order: 1; margin-inline-start: auto; color: var(--ink
 .turn-change > .unified-diff > .meta { margin: 0; padding: 8px 10px; }
 .turn-changes-review { justify-self: start; }
 @media (prefers-reduced-motion: reduce) { .turn-changes-chevron { transition: none; } }
+.gemini-limit-line > .ico { color: var(--warn-ink); }

@@ -2561,20 +2561,26 @@ const newAddress = (gemini: NonNullable<ReturnType<typeof geminiStatusNow>>): bo
 /** Each of this app's custom apps in Gemini: added, being re-added, reachable, reached. */
 function geminiApps(surfaces: AppState['status']['surfaces']): { core: RowState; plugins: RowState } {
   const gemini = geminiStatusNow();
-  const app = (given: string | null | undefined, filling: boolean, reached: boolean, reachable: boolean): RowState =>
+  // Gemini calls an app only when a chat uses it: unless the app just re-added it at a new address
+  // (Gemini calls it right then), an app it has not called yet this run is ready, not loading. A
+  // spinner after every restart read as a stuck connection (live 2026-12-14).
+  const app = (given: string | null | undefined, filling: boolean, reached: boolean, reachable: boolean, current: boolean, readded: boolean): RowState =>
     filling ? ['wait', () => t('Re-adding')]
       : !given ? ['off', () => t('Not added')]
         : !reachable ? (gemini && newAddress(gemini) ? ['wait', () => t('Waiting for the new address')] : ['bad', () => t('Not reachable')])
-          : reached ? ['ok', () => t('Reached')] : ['wait', () => t('waiting')];
+          : reached ? ['ok', () => t('Reached')]
+            : (readded && gemini && newAddress(gemini)) || !current ? ['wait', () => t('waiting')] : ['ok', () => t('Ready')];
   const settings = gemini?.settings;
   const sameAddress = !!gemini?.address && gemini.address.urlHash === settings?.givenUrlHash;
   const reachable = !gemini?.reach || gemini.reach.ok;
   const fill = (id: string | undefined) => !!id && !!gemini?.commands.some(c => c.id === id && !SETTLED_GEMINI_STAGES.includes(c.stage));
-  const pluginsSurface = surfaces.find(surface => surface.id === 'plugins');
+  // Gemini's own status first: the app state's surfaces are not pushed again when a request
+  // arrives, so the row stayed "waiting" after Gemini reached Plugins (live 2026-12-14).
+  const pluginsSeen = gemini?.pluginsSeenAt ?? surfaces.find(surface => surface.id === 'plugins')?.lastRequestAt;
   return {
-    core: app(settings?.givenUrlHash, fill(gemini?.autoFill?.id), sameAddress && !!gemini?.toolsListedAt, reachable),
+    core: app(settings?.givenUrlHash, fill(gemini?.autoFill?.id), sameAddress && !!gemini?.toolsListedAt, reachable, sameAddress, !!gemini?.autoFill),
     plugins: app(settings?.givenPluginsUrlHash, fill(gemini?.pluginsAutoFill?.id),
-      !!pluginsSurface?.lastRequestAt && !!gemini?.connectorSeenAt, reachable)
+      !!pluginsSeen && !!gemini?.connectorSeenAt, reachable, true, !!gemini?.pluginsAutoFill)
   };
 }
 

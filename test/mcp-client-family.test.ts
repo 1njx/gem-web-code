@@ -25,4 +25,9 @@ describe('MCP client family', () => {
       { type: 'image', data: 'AAAA', mimeType: 'image/png' },
     ]);
   });
+
+  it('labels the result without telling the model what to do', () => {
+    // Instructions inside tool output read as a prompt injection; Gemini refused long runs (live 2026-12-14).
+    expect(GEMINI_RESULT_NOTE).not.toMatch(/\b(report|never|do not|don't|must|should|repeat)\b/i);
+  });
 });

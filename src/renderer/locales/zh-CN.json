@@ -4222,5 +4222,8 @@
   "Downloading better voice recognition ({0}%). Using Windows dictation until it is ready.": "正在下载更好的语音识别（{0}%）。下载完成前使用 Windows 听写。",
   "Better voice recognition is ready. Click the microphone again to use it.": "更好的语音识别已就绪。再次点击麦克风即可使用。",
   "Better voice recognition could not be downloaded. Using Windows dictation.": "无法下载更好的语音识别。正在使用 Windows 听写。",
-  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "语音识别无法启动。再次点击麦克风以使用 Windows 听写。"
+  "Voice recognition could not start. Click the microphone again to use Windows dictation.": "语音识别无法启动。再次点击麦克风以使用 Windows 听写。",
+  "Gemini usage limit": "Gemini 使用限额",
+  "until {0} (in {1})": "至 {0}({1} 后)",
+  "Hide until it resets": "隐藏直到重置"
 }

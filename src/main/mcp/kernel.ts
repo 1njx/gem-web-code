@@ -624,7 +624,9 @@ function withUnattributedNotice(
   };
 }
 
-export const GEMINI_RESULT_NOTE = '\n--- Gem Web Code ---\nRecorded under Gemini activity. Report the actual tool result above; never repeat a successful change.';
+// A label, never an instruction: tool output that tells the model what to do reads as a prompt
+// injection, and Gemini answered "it may go against my guidelines" after long tool runs (live 2026-12-14).
+export const GEMINI_RESULT_NOTE = '\n(Gem Web Code recorded this call.)';
 
 /** Every text part of a result joined into the first text slot, so a client that keeps one part keeps all. */
 export function singleTextForGemini(result: ToolResult): ToolResult {
