@@ -69,7 +69,9 @@ app.whenReady().then(async () => {
       await win.webContents.executeJavaScript(`window.setLanguage('${language}')`);
       await win.webContents.executeJavaScript(`document.documentElement.dataset.theme = '${theme}'`);
       const header = await win.webContents.executeJavaScript(`(async () => {
-        const panel = document.querySelector('[data-panel="setup"]'); panel.scrollTop = 0;
+        const panel = document.querySelector('[data-panel="setup"]');
+        for (const p of document.querySelectorAll('.panel')) p.classList.toggle('is-active', p === panel);
+        panel.scrollTop = 0;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const tabs = panel.querySelector('.language-tabs'), title = panel.querySelector('.setup-heading h1');
         const bounds = tabs.getBoundingClientRect(), heading = title.getBoundingClientRect();
@@ -115,6 +117,8 @@ app.whenReady().then(async () => {
           const measured = await win.webContents.executeJavaScript(`(async () => {
             const host = document.querySelector('${selector}');
             const step = host.closest('.step');
+            // A guide is measured on its own page: Gemini's setup guides live on the Gemini page.
+            for (const p of document.querySelectorAll('.panel')) p.classList.toggle('is-active', p === host.closest('.panel'));
             for (const other of document.querySelectorAll('.wizard > .step')) other.classList.toggle('is-open', other === step);
             for (let node = host; node && node !== step; node = node.parentElement) node.hidden = false;
             const frames = [...host.querySelectorAll('.guide-frame')];
@@ -141,6 +145,8 @@ app.whenReady().then(async () => {
           fs.writeFileSync(path.join(output, `${language}-${width}-${zoom}-${group}-${index}.png`), (await win.webContents.capturePage()).toPNG());
         }
       }
+      // Back to the Setup page, which the header and keyboard checks read.
+      await win.webContents.executeJavaScript(`for (const p of document.querySelectorAll('.panel')) p.classList.toggle('is-active', p.dataset.panel === 'setup')`);
     }
     // Use Chromium's native button activation, then reload to check the new locale.
     await win.webContents.executeJavaScript(`document.querySelector('[data-language="en"]').focus()`);

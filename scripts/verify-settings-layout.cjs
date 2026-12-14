@@ -277,15 +277,20 @@ app.whenReady().then(async () => {
     win.setSize(1440, 950); win.webContents.setZoomFactor(1);
     for (const theme of ['dark', 'light']) {
       await js(`document.documentElement.dataset.theme = '${theme}'`);
-      // Every Setup step's check mark, done and ready; the green marks once sat low and right.
-      await showPage('setup');
-      await js(`document.querySelectorAll('.setup-rail li').forEach(li => { li.classList.add('is-done'); li.classList.remove('is-current'); })`);
-      const marks = await js(`document.querySelectorAll('.setup-rail-mark').length`);
-      assert.ok(marks >= 7, 'All Setup steps are on the rail');
-      for (let index = 0; index < marks; index++) {
-        const ink = await inkInsets(`document.querySelectorAll('.setup-rail-mark')[${index}]`);
-        // At 1x a device pixel is a whole CSS pixel, so snapping alone can leave 1 px; the bug was 2.5–3.7 px.
-        if (Math.abs(ink.left - ink.right) > 1.5 || Math.abs(ink.top - ink.bottom) > 1.5) offCenter.push({ theme, element: `.setup-rail-mark #${index + 1}`, ink });
+      // Every Setup step's check mark, done and ready; the green marks once sat low and right. The
+      // Gemini page has its own rail with the same marks; each rail is measured on its own page,
+      // since a rail on a hidden page has no box to measure.
+      for (const page of ['setup', 'gemini']) {
+        await showPage(page);
+        const rail = `document.querySelectorAll('[data-panel="${page}"] .setup-rail-mark')`;
+        await js(`document.querySelectorAll('.setup-rail li').forEach(li => { li.classList.add('is-done'); li.classList.remove('is-current'); })`);
+        const marks = await js(`${rail}.length`);
+        assert.ok(marks >= 7, `All ${page} steps are on the rail`);
+        for (let index = 0; index < marks; index++) {
+          const ink = await inkInsets(`${rail}[${index}]`);
+          // At 1x a device pixel is a whole CSS pixel, so snapping alone can leave 1 px; the bug was 2.5–3.7 px.
+          if (Math.abs(ink.left - ink.right) > 1.5 || Math.abs(ink.top - ink.bottom) > 1.5) offCenter.push({ theme, page, element: `.setup-rail-mark #${index + 1}`, ink });
+        }
       }
       await js(`document.querySelectorAll('.setup-rail li').forEach(li => li.classList.remove('is-done'))`);
       // Every other round badge that holds only an icon, on every settings page.

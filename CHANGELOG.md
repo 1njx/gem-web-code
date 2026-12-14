@@ -26,6 +26,10 @@ the app refuses the extension and asks you to reload the matching copy.
 - **Gemini takes images and files.** A message to Gemini now carries the composer's pictures and
   documents: the app reads the staged files and the Gemini page attaches them through Gemini's own
   hidden upload fields, waiting for each upload to finish before it sends.
+- **Gemini keeps going past its own tool-call limit.** When Gemini stops a reply at its per-reply
+  tool-call limit ("Reply continue"), the app sends the continue itself, up to 4 times in a row.
+- **A line above the composer shows Gemini's usage limits.** It names the Gemini models that hit a
+  usage limit and when the limit resets. It hides by itself at the reset and can be dismissed.
 
 ### Changed
 
@@ -36,6 +40,11 @@ the app refuses the extension and asks you to reload the matching copy.
   and followed again after a restart, and the page reports its answer again while the app is down.
 - **The connection popover shows yellow, not red, while something is still connecting**, with a
   spinning ring on the dot.
+- **Gemini's models come back by themselves after a usage limit resets.** Once the limit should
+  have reset, the app reloads Gemini's tab before reading the models again, so no manual reload is
+  needed.
+- **The Core and Plugins connection rows stop showing "waiting"** once Gemini has already reached
+  them.
 
 ## [2.3.9] — Gemini works quietly in its own window
 
