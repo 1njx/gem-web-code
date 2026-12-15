@@ -9,6 +9,19 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.11] — Sent images stay, and restarts keep Gemini connected
+
+### Changed
+
+- **Images sent to Gemini stay in the chat.** After Gemini answers, the message keeps its images
+  (stored as webp, as the composer does) and shows its other files as file cards; before, only the
+  text was recorded.
+- **Gemini stays connected after a crash or an app closed without quitting (Windows).** The quick
+  tunnel is noted as soon as it connects, not only at quit, so the next start still takes it over:
+  Gemini's Core and Plugins keep their address and do not have to be added in Gemini again.
+- **A message sent to Gemini while the app restarts or updates is sent once the app is back.** The
+  Gemini page keeps asking the app for its go-ahead instead of dropping the message as withdrawn.
+
 ## [2.3.10] — Dictation runs on your PC, and Gemini takes images and files
 
 ### Added

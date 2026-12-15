@@ -140,6 +140,8 @@ describe('OpenAI tunnel process ownership', () => {
   // connect the tunnel unless the person set HTTPS_PROXY before starting the app.
   it('starts the tunnel program with the system proxy, and without one when there is none or the lookup fails', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('missing', { status: 404 })));
+    // A proxy set in the environment always wins over the system one, so the host running the tests must not leak its own.
+    for (const name of ['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy']) vi.stubEnv(name, '');
     const envOf = async (): Promise<Record<string, string>> => {
       const before = fixture.spawn.mock.calls.length;
       const handle = await startTunnel({ localUrl: 'http://127.0.0.1:1234/mcp/core/token', settings, apiKey: 'test', report: () => {} });
@@ -166,6 +168,7 @@ describe('OpenAI tunnel process ownership', () => {
     await vi.advanceTimersByTimeAsync(3_100);
     expect(await pending).not.toHaveProperty('HTTPS_PROXY');
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it('serves each run\'s fresh MCP path through the same tunnel id', async () => {
