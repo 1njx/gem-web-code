@@ -14,6 +14,8 @@ import { flushRecorder, resetRecorderForTests } from '../src/main/session/record
 import { findSessionByConversation, flushSessions, initSessionStore, readEvents, resetSessionStoreForTests, unsetSessionRootForTests } from '../src/main/session/store.js';
 import { geminiConversationKey, geminiNativeId, providerConversationUrl, providerOfConversation } from '../src/shared/providers.js';
 import { chatUrl } from '../src/main/bridge.js';
+import { recordedInputImage } from '../src/main/session/input-history.js';
+import sharp from 'sharp';
 
 let dir = '';
 /** Gemini's picker wording for a reset `days` from now ("Dec 16, 12:22 PM"). */
@@ -216,6 +218,24 @@ describe('Gemini provider', () => {
     expect(await completeGeminiCommand({ id, tab: 1, stage: 'sending' })).toEqual({ ok: true, authorized: true });
     expect(await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: '0819834086544111' })).toEqual({ ok: true });
     expect(JSON.stringify(geminiStatus())).not.toContain(red.base64);
+  });
+
+  it('keeps the images and files of a sent message in the chat after Gemini answers', async () => {
+    const png = (await sharp({ create: { width: 4, height: 3, channels: 3, background: '#c00' } }).png().toBuffer()).toString('base64');
+    const picture = { name: 'shot.png', mimeType: 'image/png', base64: png };
+    const notes = { name: 'notes.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64') };
+    const id = (queueGeminiSend({ prompt: 'Look at this', files: [picture, notes], connector: null }) as { id: string }).id;
+    observeGeminiPage({ tab: 1, snapshot: page() });
+    await completeGeminiCommand({ id, tab: 1, stage: 'sending' });
+    await completeGeminiCommand({ id, tab: 1, stage: 'sent', conversationId: '0819834086544111' });
+    expect(await completeGeminiCommand({ id, tab: 1, stage: 'completed', conversationId: '0819834086544111', turnId: '4b3e398afa4ee324', answer: 'A red box' })).toEqual({ ok: true });
+    await flushRecorder();
+    const session = await findSessionByConversation('gemini:0819834086544111');
+    const asked = (await readEvents(session!.id)).find(e => e.kind === 'user_message');
+    expect(asked).toMatchObject({ message: { text: 'Look at this' }, assets: [expect.objectContaining({ mimeType: 'image/webp' })],
+      attachments: [expect.objectContaining({ name: 'notes.pdf', mimeType: 'application/pdf', size: 8 })] });
+    // The chat reads the picture back as one the message holds.
+    expect(await recordedInputImage(session!.id, (asked as { assets: Array<{ id: string }> }).assets[0]!.id)).toMatch(/^data:image\/webp;base64,/);
   });
 
   it('re-hands a claimed send only to its own tab after that tab navigated for it', async () => {

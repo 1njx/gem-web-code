@@ -68,12 +68,13 @@
   }
 
   /**
-   * Reports a step to the app. Sent, completed and failed are reported again every 3 s for up to
-   * 3 minutes while the app is not there: a restart or an update otherwise lost the answer (2026-12-13).
+   * Reports a step to the app. Sending, sent, completed and failed are reported again every 3 s for up
+   * to 3 minutes while the app is not there: a restart or an update otherwise lost the answer (2026-12-13),
+   * and a message typed while the app restarted was withdrawn unsent instead of asking again (live 2026-12-15).
    */
   const result = async (command, fields) => {
     let reply = await message({ type: 'gemini_result', id: command.id, ...fields });
-    const last = fields.stage === 'sent' || fields.stage === 'completed' || fields.stage === 'failed';
+    const last = ['sending', 'sent', 'completed', 'failed'].includes(fields.stage);
     for (const end = Date.now() + 180_000; last && reply?.unreachable && Date.now() < end;) {
       await new Promise(resolve => setTimeout(resolve, 3000));
       reply = await message({ type: 'gemini_result', id: command.id, ...fields });

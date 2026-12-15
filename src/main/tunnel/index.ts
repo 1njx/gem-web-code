@@ -871,6 +871,7 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
   let adopted: KeptQuickTunnel | null = keep?.adopt?.origin === origin ? keep.adopt : null;
   let tail: ReturnType<typeof setInterval> | null = null;
   let adoptTimer: ReturnType<typeof setInterval> | null = null;
+  let noting: Promise<void> = Promise.resolve();
 
   const launch = async (): Promise<void> => {
     opts.report({ state: 'connecting-tunnel', detail: 'Starting cloudflared…' });
@@ -904,6 +905,11 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
         host = named ? null : new URL(match[0]!).hostname.toLowerCase();
         const publicUrl = `${match[0]}${local.pathname}`;
         logInfo('quick tunnel connected');
+        // Noted now, not only at quit: after a crash or a killed app the next start still takes it
+        // over, and Gemini's apps keep their address (two such exits each forced a re-add, live 2026-12-14).
+        if (keep && host && metrics && proc.pid !== undefined) {
+          noting = noteKeptQuickTunnel(keep.file, { pid: proc.pid, host, origin, metrics, at: Date.now() }).catch(() => {});
+        }
         markStartup('tunnel');
         opts.report({
           state: 'connected',
@@ -1008,6 +1014,7 @@ async function startCloudflared(opts: TunnelStartOptions): Promise<TunnelHandle>
     if (adoptTimer) clearInterval(adoptTimer);
     if (adopted) await terminateProcessTree(adopted.pid).catch(() => {});
     await stopTree(child);
+    await noting;
     if (keep) await fs.rm(keep.file, { force: true }).catch(() => {});
     await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
   };

@@ -46,7 +46,7 @@ it('waits on /app for a composer drawn late, then fills it and asks the app befo
 });
 
 /** One authorized new-chat send that Gemini answers with `answerHtml` (inside its model-response); returns what was reported. */
-async function sendAnswered(answerHtml: string) {
+async function sendAnswered(answerHtml: string, { appAwayOnce = false } = {}) {
   dom = new JSDOM(`<a aria-label="Google Account: Pat (pat@example.com)" href="#"></a>
     <infinite-scroller data-test-id="chat-history-container"></infinite-scroller>
     <rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea><button aria-label="Send message">send</button>`,
@@ -67,13 +67,19 @@ async function sendAnswered(answerHtml: string) {
     if (payload.type === 'gemini_result') results.push(payload);
     const commands = payload.type === 'gemini_state' && !handed ? [{ id: 'send-1', kind: 'send', prompt: 'hi', conversationId: null, connector: null }] : [];
     if (commands.length) handed = true;
-    setTimeout(() => reply(payload.type === 'gemini_result' && payload.stage === 'sending' ? { ok: true, authorized: true } : { ok: true, commands }), 0);
+    const away = appAwayOnce && payload.type === 'gemini_result' && payload.stage === 'sending' && results.filter(r => r.stage === 'sending').length === 1;
+    setTimeout(() => reply(away ? { ok: false, unreachable: true } : payload.type === 'gemini_result' && payload.stage === 'sending' ? { ok: true, authorized: true } : { ok: true, commands }), 0);
   } } };
   window.eval(domSource);
   window.eval(contentSource);
   for (const end = Date.now() + 20_000; Date.now() < end && !results.some(r => ['completed', 'failed'].includes(String(r.stage))); ) await new Promise(r => setTimeout(r, 100));
   return results;
 }
+
+it('asks again to send when the app was restarting, instead of dropping the typed message (live 2026-12-15)', async () => {
+  const results = await sendAnswered('<div class="markdown">Hello there.</div>', { appAwayOnce: true });
+  expect(results.map(r => r.stage)).toEqual(['sending', 'sending', 'sent', 'completed']);
+}, 25_000);
 
 it("takes a finished answer whose busy marker a covered tab never cleared, once its text held still", async () => {
   const results = await sendAnswered('<div aria-busy="true"><message-content><div class="markdown"><p>I can see one folder.</p></div></message-content></div>');

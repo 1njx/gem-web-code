@@ -15,7 +15,11 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { readDurable, writeDurableSoon } from './durable.js';
 import { logInfo, logWarn } from './logger.js';
-import { recordChatObservations, type ChatObservation } from './session/recorder.js';
+import sharp from 'sharp';
+import { notifyChanged, recordChatObservations, type ChatObservation } from './session/recorder.js';
+import { readEvents, upsertMessageEvent, writeAsset } from './session/store.js';
+import type { AssetRef } from '../shared/session.js';
+import type { InputAttachment } from '../shared/input.js';
 import { GEMINI_NATIVE_ID, PROVIDERS, geminiConversationKey } from '../shared/providers.js';
 import { GEMINI_ERRORS, GEMINI_MAX_FILES, GEMINI_MAX_FILE_BYTES, GEMINI_MAX_TOTAL_BYTES, GEMINI_TUNNEL_WAIT_MS, geminiLimitResetAt, geminiUrlFingerprint, type GeminiFile, type GeminiCommandSummary, type GeminiMode, type GeminiStatus, type GeminiThinkingLevel } from '../shared/gemini.js';
 
@@ -56,6 +60,8 @@ interface Command {
   prompt: string | null;
   /** send: files to attach in Gemini, kept only until Gemini has the message. */
   files?: GeminiFile[];
+  /** send: the same files after Gemini has them, until the chat history keeps them with the message. */
+  shown?: GeminiFile[];
   modeId: string | null;
   thinkingLevel: string | null;
   connector: string | null;
@@ -235,7 +241,7 @@ export async function restoreGemini(): Promise<void> {
 const inflight = (): Command[] => commands.filter(c => c.kind === 'send' && !settled(c) && !c.files?.length);
 let inflightKey = '';
 function persist(): void {
-  writeDurableSoon('gemini', { settings, catalog, inflight: inflight().map(({ files: _files, approvalChoice: _choice, ...rest }) => rest) });
+  writeDurableSoon('gemini', { settings, catalog, inflight: inflight().map(({ files: _files, shown: _shown, approvalChoice: _choice, ...rest }) => rest) });
 }
 function persistInflightWhenChanged(): void {
   const key = JSON.stringify(inflight().map(c => [c.id, c.stage, c.tab, c.conversationId, c.sessionId, c.watch ?? false]));
@@ -527,7 +533,10 @@ export async function completeGeminiCommand(body: unknown, now = Date.now()): Pr
     if (command.stage !== 'sending' && !(result.watch && command.stage === 'claimed')) return { ok: false };
     if (result.watch) command.watch = true;
     command.stage = 'sent'; command.sentAt = now;
-    delete command.files; // Gemini has them; a recovery or a followed reply never attaches them again.
+    // Gemini has them; a recovery or a followed reply never attaches them again. The chat shows them (recordTurn).
+    // shortcut: kept in memory only, so a restart mid-reply records the message without them; persist them if that matters.
+    if (command.files?.length && !command.shown) command.shown = command.files;
+    delete command.files;
     command.conversationId = result.conversationId ?? command.conversationId;
     changed();
     return { ok: true };
@@ -665,9 +674,36 @@ async function recordTurn(command: Command, nativeId: string, turnId: string | n
   try {
     const recorded = await recordChatObservations(key, observations);
     command.sessionId = recorded.sessionId;
+    const shown = command.shown;
+    delete command.shown;
+    if (shown?.length && recorded.sessionId) await recordSentFiles(recorded.sessionId, `${turn}:user`, shown);
   } catch (cause) {
     logWarn(`gemini: could not record turn ${turn}: ${(cause as Error).message}`);
   }
+}
+
+/** The chat shows a sent message's images (as the composer does, webp) and names its other files. */
+async function recordSentFiles(sessionId: string, messageId: string, files: GeminiFile[]): Promise<void> {
+  const stored = (await readEvents(sessionId, { kinds: ['user_message'] }))
+    .findLast(event => event.kind === 'user_message' && event.messageId === messageId);
+  if (stored?.kind !== 'user_message') return;
+  const assets: AssetRef[] = [];
+  const attachments: InputAttachment[] = [];
+  for (const [index, file] of files.entries()) {
+    const data = Buffer.from(file.base64, 'base64');
+    if (/^image\/(png|jpeg|webp|gif)$/.test(file.mimeType)) {
+      try {
+        const webp = await sharp(data, { limitInputPixels: 36_000_000 }).rotate()
+          .resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true }).webp().toBuffer();
+        assets.push(await writeAsset(sessionId, webp, 'image/webp'));
+        continue;
+      } catch { /* an image sharp cannot read is named like any other file */ }
+    }
+    attachments.push({ id: `${messageId}:${index}`, name: file.name, size: data.length, mimeType: file.mimeType });
+  }
+  const { seq: _seq, ...event } = stored;
+  await upsertMessageEvent(sessionId, { ...event, ...(assets.length ? { assets } : {}), ...(attachments.length ? { attachments } : {}) });
+  notifyChanged(sessionId);
 }
 
 function modeLabel(modeId: string | null): string | null {

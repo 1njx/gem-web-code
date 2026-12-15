@@ -598,6 +598,9 @@ describe('Cloudflare quick tunnel', () => {
       expect(spawnOptions.stdio).toEqual(['ignore', expect.any(Number), expect.any(Number)]);
       appendFileSync(path.join(dir, 'quick-tunnel.log'), 'INF |  https://kept-words-here.trycloudflare.com  |\n');
       await vi.waitFor(() => expect(reports.at(-1)).toMatchObject({ state: 'connected', publicUrl: 'https://kept-words-here.trycloudflare.com/mcp/core/token' }));
+      // Noted as soon as it connects: an app that crashes or is ended without quitting still leaves it for the next start.
+      await vi.waitFor(() => expect(JSON.parse(fixture.written.get(keep.file) ?? '{}')).toMatchObject({ pid: 10_000, host: 'kept-words-here.trycloudflare.com', origin: 'http://127.0.0.1:4321', metrics }));
+      fixture.written.delete(keep.file);
       await handle.release!();
       expect(fixture.terminate).not.toHaveBeenCalled();
       expect(fixture.children[0].unref).toHaveBeenCalled();
