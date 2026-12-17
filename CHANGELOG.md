@@ -9,6 +9,19 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.12] — Gemini works on its new page
+
+### Fixed
+
+- **Messages send on Gemini's new chat page.** Gemini rebuilt its chat page for some accounts, and
+  every message failed with "Gemini's message box was not ready". The Gemini page code now reads
+  both the new page and the old one, so messages send again on either.
+- **Core and Plugins are found again in Gemini's @ menu.** After Gemini changed its @ menu,
+  messages that use Core or Plugins failed with "Gemini did not offer a connected app with that
+  name". The app now finds them again, and sends with Core start sooner.
+- **The new page keeps everything else working.** Messages with several lines keep their lines,
+  and choosing a model and thinking level and attaching images work on the new page too.
+
 ## [2.3.11] — Sent images stay, and restarts keep Gemini connected
 
 ### Changed
