@@ -4682,14 +4682,20 @@ const HANDLERS = {
    * menu (it ignores synthetic keys until the page has seen a real one). Only the companion's own
    * Gemini content script can ask, only for its own tab, and only this one character is typed.
    */
-  async gemini_type_at(_message, sender) {
+  async gemini_type_at(message, sender) {
     const tabId = geminiSender(sender);
     if (tabId === null) return { ok: false };
     const target = { tabId };
     try { await chrome.debugger.attach(target, '1.3'); }
     catch { return { ok: false, error: 'debugger-busy' }; }
     try {
-      await chrome.debugger.sendCommand(target, 'Input.insertText', { text: '@' });
+      // "@" and at most one word after it (a filter for Gemini's @ menu), never anything else.
+      const text = typeof message?.text === 'string' && /^@[\p{L}\p{N}._-]{0,40}$/u.test(message.text) ? message.text : '@';
+      // Key by key, as a person types: the 2026-12-17 page opens its @ menu on the key, not on inserted text.
+      for (const key of text) {
+        await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key, text: key, unmodifiedText: key });
+        await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key });
+      }
       return { ok: true };
     } catch { return { ok: false }; }
     finally { await chrome.debugger.detach(target).catch(() => undefined); }

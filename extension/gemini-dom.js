@@ -24,6 +24,14 @@
  *     Delete: no edit); "Create custom app" opens a `mat-dialog-container` with `input[name=url]`,
  *     optional `clientId`/`clientSecret`, and Cancel / Next
  *
+ * 2026-12-17 redesign (rolled out per account; both pages are read): the composer is a Lexical
+ * editor `[data-test-id="prompt-input"][contenteditable]` that keeps a pasted text's lines but
+ * drops "\n" in an inserted one; turns are `div[id=<turn id>]` holding `section[data-test-id=
+ * "user-query"]` and `section[data-test-id="model-response"][data-turn-status=pending|streaming|
+ * settled]`, the answer in its inner `[data-inline-copy-host]`; mode options carry no
+ * data-mode-id (their title is mapped to the id the old page gave); an @-mention is
+ * `span[data-at-mention-chip]`; attachments are `[data-test-id="attachment-tile"]`.
+ *
  * Aria labels are English. Gemini custom MCP apps are themselves English-only (Google's help page),
  * so the integration requires the English UI; `localized()` reports when the page is not.
  *
@@ -31,7 +39,7 @@
  */
 
 var CLF_GEMINI_DOM = (() => {
-  const COMPOSER = 'rich-textarea .ql-editor[contenteditable="true"], rich-textarea [contenteditable="true"]';
+  const COMPOSER = 'rich-textarea .ql-editor[contenteditable="true"], rich-textarea [contenteditable="true"], [data-test-id="prompt-input"][contenteditable="true"]';
   const SEND = 'button[aria-label="Send message"]';
   const STOP = 'button[aria-label="Stop response"], button[aria-label="Stop generating"]';
   const HISTORY = '[data-test-id="chat-history-container"]';
@@ -46,6 +54,15 @@ var CLF_GEMINI_DOM = (() => {
   const PLANS = ['Ultra', 'Pro', 'Plus'];
 
   const text = node => (node && (node.innerText ?? node.textContent) || '').replace(/\s+/g, ' ').trim();
+  /** Text a person reads: without the hidden icon ligatures ("check_small", "lock") the 2026-12-17 page puts in its labels. */
+  const readable = node => {
+    if (!node?.ownerDocument) return '';
+    // Its title and model are sibling spans laid out apart: their text is joined with a space.
+    const walker = node.ownerDocument.createTreeWalker(node, 4);
+    const parts = [];
+    for (let leaf = walker.nextNode(); leaf; leaf = walker.nextNode()) if (!leaf.parentElement?.closest('[aria-hidden="true"]')) parts.push(leaf.nodeValue);
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  };
   const visible = node => !!node && !node.hidden && (typeof node.getClientRects !== 'function' || node.getClientRects().length > 0);
   const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
   /**
@@ -88,6 +105,21 @@ var CLF_GEMINI_DOM = (() => {
   }
 
   function composer() { return safe(() => document.querySelector(COMPOSER), null); }
+  /** The 2026-12-17 composer, which scripted inserts and deletes must reach through its own input events. */
+  const lexical = box => !!box?.hasAttribute?.('data-lexical-editor');
+  /** Select the whole composer and let the editor see the selection (Lexical reads it a moment later). */
+  async function selectAll(box) {
+    box.focus();
+    const selection = box.ownerDocument.getSelection?.();
+    if (selection) { const range = box.ownerDocument.createRange(); range.selectNodeContents(box); selection.removeAllRanges(); selection.addRange(range); }
+    if (lexical(box)) await sleep(80);
+  }
+  /** Paste text at the selection: Lexical keeps each line as its paragraph (an inserted "\n" was dropped, live 2026-12-17). */
+  function paste(box, value) {
+    const data = new DataTransfer();
+    data.setData('text/plain', value);
+    return !box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }
   /** A chat page (/app, a chat, or a Gem), as opposed to custom apps, settings and the like. */
   const onChatPage = () => safe(() => /^\/(?:u\/\d+\/)?(?:app|gem\/[^/]+)(?:\/|$)/.test(location.pathname), false);
   function sendButton() { return safe(() => [...document.querySelectorAll(SEND)].find(visible) || null, null); }
@@ -130,9 +162,9 @@ var CLF_GEMINI_DOM = (() => {
       const button = document.querySelector(MODE_BUTTON);
       if (!button) return null;
       const aria = button.getAttribute('aria-label') || '';
-      const match = aria.match(/currently\s+(.+)$/i);
+      const match = aria.match(/(?:currently|Selected model:)\s+(.+)$/i);
       // Gemini appends a level other than Low: "currently Hydrogen Medium" (seen live 2026-11-24).
-      return (match ? match[1] : text(button)).trim().replace(/\s+(?:Low|Medium|High|Extra high)$/i, '') || null;
+      return (match ? match[1] : readable(button)).trim().replace(/\s+(?:Low|Medium|High|Extra high)$/i, '') || null;
     }, null);
   }
 
@@ -141,13 +173,17 @@ var CLF_GEMINI_DOM = (() => {
    * option (2026-11-22) splits it into `.label` "Auto" and `.sublabel` "Adapts to your needs".
    */
   function parseOption(node) {
-    const id = node.getAttribute('data-mode-id') || '';
-    const full = text(node);
+    const full = readable(node);
     // Not a clock time: a model at its limit says when it is back instead of its name ("… 10:22 PM", live 2026-11-26).
     const named = /\b(\d+(?:\.\d+)?\s+(?!AM\b|PM\b)[A-Z][A-Za-z]+)\b/;
-    const sub = text(node.querySelector('.sublabel'));
+    // The 2026-12-17 option is two plain spans, title and model, beside a hidden icon.
+    const spans = [...node.querySelectorAll('span:not([aria-hidden="true"])')].filter(span => !span.children.length && text(span));
+    const sub = text(node.querySelector('.sublabel')) || (node.querySelector('.label') ? '' : text(spans[1]));
     const model = (sub.match(named) || full.match(named) || [])[1] || null;
-    const title = text(node.querySelector('.label')) || (model ? full.slice(0, full.indexOf(model)).trim() : full);
+    const title = text(node.querySelector('.label')) || (!node.hasAttribute('data-mode-id') && text(spans[0])) || (model ? full.slice(0, full.indexOf(model)).trim() : full);
+    // The new page's locked plan is a plain menu item with a lock icon, not an upsell_ id.
+    const locked = !node.hasAttribute('data-mode-id') && [...node.querySelectorAll('[aria-hidden="true"]')].some(icon => text(icon) === 'lock');
+    const id = node.getAttribute('data-mode-id') || modeIdOf(title, locked);
     const upsell = /^upsell_/i.test(id);
     const available = !upsell && node.getAttribute('aria-disabled') !== 'true';
     return {
@@ -162,16 +198,41 @@ var CLF_GEMINI_DOM = (() => {
     };
   }
 
+  /**
+   * The ids the old page gave these modes, so saved choices still name the same mode on the 2026-12-17
+   * page, which gives none. Another title gets an id of its own name.
+   */
+  const MODE_IDS = { auto: '8c46e95b1a07cecc', 'everyday help': '56fdd199312815e2', 'deeper analysis': 'e6fa609c3fa255c0' };
+  function modeIdOf(title, locked) {
+    const key = String(title || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!key) return '';
+    if (locked) return `upsell_${key.replace(/[^a-z0-9]+/g, '_')}`;
+    return MODE_IDS[key] || `title_${key.replace(/[^a-z0-9]+/g, '_')}`;
+  }
+  const LEVEL = /^(Low|Medium|High|Extra)\b/i;
+  /** The open picker's mode options: by data-mode-id, or on the 2026-12-17 page the menu holding "Thinking level". */
+  function modeNodes() {
+    return safe(() => {
+      const old = [...document.querySelectorAll(MODE_OPTION)];
+      if (old.length) return old;
+      const menu = [...document.querySelectorAll('[role="menu"]')].find(m => [...m.querySelectorAll(MENU_ITEM)].some(item => /Thinking level/i.test(readable(item))));
+      if (!menu) return [];
+      return [...menu.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')].filter(node => node.closest('[role="menu"]') === menu
+        && !/Thinking level/i.test(readable(node)) && !LEVEL.test(readable(node))
+        && (node.getAttribute('role') === 'menuitemradio' || [...node.querySelectorAll('[aria-hidden="true"]')].some(icon => text(icon) === 'lock')));
+    }, []);
+  }
+
   /** Options in an already open mode picker; [] when it is closed. */
   function readOpenModes() {
-    return safe(() => [...document.querySelectorAll(MODE_OPTION)].map(parseOption).filter(o => o.id), []);
+    return safe(() => modeNodes().map(parseOption).filter(o => o.id), []);
   }
 
   /** Thinking-level radios in an open picker (the radios without a mode id). */
   function readOpenThinkingLevels() {
     return safe(() => [...document.querySelectorAll(RADIO)]
       .filter(n => !n.hasAttribute('data-mode-id'))
-      .map(n => ({ label: text(n).split(' ')[0], detail: text(n).split(' ').slice(1).join(' '),
+      .map(n => ({ label: readable(n).split(' ')[0], detail: readable(n).split(' ').slice(1).join(' '),
         selected: n.getAttribute('aria-checked') === 'true', available: n.getAttribute('aria-disabled') !== 'true' }))
       .filter(l => /^(Low|Medium|High|Extra)$/i.test(l.label)), []);
   }
@@ -209,7 +270,7 @@ var CLF_GEMINI_DOM = (() => {
 
   /** The open picker's thinking levels, waiting a moment for them (Auto has none: [] then). */
   async function openLevels(ms = 3000) {
-    const item = [...document.querySelectorAll(MENU_ITEM)].find(n => /Thinking level/i.test(text(n)));
+    const item = [...document.querySelectorAll(MENU_ITEM)].find(n => /Thinking level/i.test(readable(n)));
     if (item && !readOpenThinkingLevels().length) item.click();
     for (const end = Date.now() + (item ? ms : 300); Date.now() < end && !readOpenThinkingLevels().length; ) await sleep(100);
     return readOpenThinkingLevels();
@@ -260,7 +321,7 @@ var CLF_GEMINI_DOM = (() => {
     modeNote = null;
     for (const end = Date.now() + ms; current(); await sleep(1500)) {
       if (await openPicker(current)) {
-        const node = [...document.querySelectorAll(MODE_OPTION)].find(n => n.getAttribute('data-mode-id') === modeId);
+        const node = modeNodes().find(n => parseOption(n).id === modeId);
         const option = node && parseOption(node);
         if (option?.available) {
           if (!option.selected) {
@@ -292,7 +353,7 @@ var CLF_GEMINI_DOM = (() => {
     const shown = await openLevels();
     if (!shown.length) { await closeMenus(); return true; }
     const node = [...document.querySelectorAll(RADIO)]
-      .find(n => !n.hasAttribute('data-mode-id') && text(n).toLowerCase().startsWith(String(level).toLowerCase()));
+      .find(n => !n.hasAttribute('data-mode-id') && readable(n).toLowerCase().startsWith(String(level).toLowerCase()));
     const ok = !!node && node.getAttribute('aria-disabled') !== 'true';
     if (ok && node.getAttribute('aria-checked') !== 'true') {
       node.click();
@@ -303,9 +364,15 @@ var CLF_GEMINI_DOM = (() => {
   }
 
   /** Put text into the Quill composer the way a paste would, replacing any draft. */
-  function insertPrompt(value) {
+  async function insertPrompt(value) {
     const box = composer();
     if (!box) return false;
+    if (lexical(box)) {
+      await selectAll(box);
+      paste(box, String(value));
+      await sleep(150);
+      return text(box).replace(/\s+/g, '') === String(value).replace(/\s+/g, '');
+    }
     box.focus();
     const selection = box.ownerDocument.getSelection?.();
     if (selection) { const range = box.ownerDocument.createRange(); range.selectNodeContents(box); selection.removeAllRanges(); selection.addRange(range); }
@@ -332,11 +399,20 @@ var CLF_GEMINI_DOM = (() => {
    * Gemini uses that custom app for the prompt. Replaces any draft. False when no connected app
    * with exactly that name is offered (not connected, turned off, or renamed) — never a guess.
    */
+  /** The @-menu names the last mentionConnector saw, so a failure can say what Gemini offered instead. */
+  let mentionSeen = [];
   async function mentionConnector(name, current = () => true, openMenu = null) {
     const box = composer();
     if (!box || !name) return false;
     const doc = box.ownerDocument;
-    const clear = () => {
+    const clear = async () => {
+      if (lexical(box)) {
+        // Lexical ignores a scripted delete; its own delete input event empties it (live 2026-12-17).
+        await selectAll(box);
+        box.dispatchEvent(new InputEvent('beforeinput', { inputType: 'deleteContentBackward', bubbles: true, cancelable: true }));
+        await sleep(150);
+        return;
+      }
       box.focus();
       const selection = doc.getSelection?.();
       if (selection) { const range = doc.createRange(); range.selectNodeContents(box); selection.removeAllRanges(); selection.addRange(range); }
@@ -344,24 +420,56 @@ var CLF_GEMINI_DOM = (() => {
       if (text(box)) { box.textContent = ''; box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContent' })); }
     };
     const wanted = name.trim().toLowerCase();
-    const find = ms => until(() => mentionOptions().find(o => o.name.toLowerCase() === wanted), ms, current);
+    // What each try saw, for the failure's detail: "@Gem*: Gem Web Code Core|…" (* = typed as real keys).
+    let seen = [];
+    const find = async (ms, label) => {
+      const option = await until(() => {
+        const options = mentionOptions();
+        if (options.length) seen = options.map(o => o.name.slice(0, 24));
+        return options.find(o => o.name.toLowerCase() === wanted);
+      }, ms, current);
+      // Without a menu, what the box held says whether the typing reached it (only what was typed here).
+      mentionSeen.push(`${label}: ${seen.length ? seen.join('|') : `no menu, box "${text(box).slice(0, 20)}"`}`);
+      seen = [];
+      return option;
+    };
+    mentionSeen = [];
     // Gemini opens the menu from the key events around an inserted "@". Synthetic events work once
     // the page has seen a real keystroke; otherwise the extension types one trusted "@" (openMenu).
     // The unfiltered list is read whole: typing a multi-word name closes the menu at its first space.
     const key = (type, k) => box.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true }));
-    clear();
-    key('keydown', '@'); safe(() => doc.execCommand('insertText', false, '@'), false); key('keyup', '@');
-    let option = await find(3000);
-    if (!option && openMenu) {
-      clear();
-      if (await openMenu()) option = await find(5000);
+    // Gemini's unfiltered menu can leave connected apps out (live 2026-12-16: only Google apps and
+    // photo styles), so the name's first word is typed after the "@" to filter it, as a person would.
+    const word = name.trim().split(/\s+/)[0];
+    let option = null;
+    // The 2026-12-17 page opens its menu only for real keys, so it goes straight to typing "@word" as real keys.
+    if (!lexical(box)) {
+      await clear();
+      key('keydown', '@'); safe(() => doc.execCommand('insertText', false, '@'), false); key('keyup', '@');
+      option = await find(3000, '@');
+      if (!option && openMenu) {
+        await clear();
+        if (await openMenu('@')) option = await find(5000, '@*');
+      }
+      if (!option && mentionOptions().length) {
+        const last = word.at(-1);
+        key('keydown', last); safe(() => doc.execCommand('insertText', false, word), false); key('keyup', last);
+        option = await find(3000, `@${word}`);
+      }
     }
-    const fail = async () => { key('keydown', 'Escape'); await closeMenus(); clear(); return false; };
+    // A freshly loaded page ignores synthetic typing (live 2026-12-16), so the word is typed as real keys too.
+    if (!option && openMenu) {
+      await clear();
+      if (await openMenu(`@${word}`)) option = await find(5000, `@${word}*`);
+    }
+    const fail = async () => { key('keydown', 'Escape'); await closeMenus(); await clear(); return false; };
     if (!option) return fail();
     option.node.click();
     // The chip: `span.inline-chip[data-chip-raw-text="@Name"]` since 2026-11-25, `<strong>@Name</strong>` before.
+    // The 2026-12-17 chip: `span[data-at-mention-chip]` holding the name without its "@".
     const chipped = () => [...box.querySelectorAll('[data-chip-raw-text], strong')]
-      .some(n => (n.getAttribute('data-chip-raw-text') || text(n)).trim().toLowerCase() === `@${wanted}`);
+      .some(n => (n.getAttribute('data-chip-raw-text') || text(n)).trim().toLowerCase() === `@${wanted}`)
+      || [...box.querySelectorAll('[data-at-mention-chip]')].some(n => text(n).toLowerCase() === wanted);
     // A failed mention leaves nothing behind: a stray "@" stayed in the composer (live 2026-11-25).
     return (await until(chipped, 3000)) ? true : fail();
   }
@@ -371,10 +479,18 @@ var CLF_GEMINI_DOM = (() => {
    * Moving the selection ourselves put the caret inside the chip, and Gemini then sent the chip
    * alone without the text (live, 2026-11-20); so the caret is only set when it is outside the box.
    */
-  function appendPrompt(value) {
+  async function appendPrompt(value) {
     const box = composer();
     if (!box) return false;
     const doc = box.ownerDocument;
+    if (lexical(box)) {
+      // Pasted at Gemini's own caret, just after the chip, so a message's lines stay lines.
+      const before = text(box).length;
+      if (!box.contains(doc.getSelection?.()?.anchorNode ?? null)) box.focus();
+      paste(box, String(value));
+      await sleep(150);
+      return text(box).length > before;
+    }
     const selection = doc.getSelection?.();
     if (!selection || !selection.anchorNode || !box.contains(selection.anchorNode)) {
       box.focus();
@@ -385,7 +501,7 @@ var CLF_GEMINI_DOM = (() => {
     return ok && text(box).length > before;
   }
 
-  const PREVIEW = 'uploader-file-preview';
+  const PREVIEW = 'uploader-file-preview, [data-test-id="attachment-tile"]';
   const UPLOADING = '[role="progressbar"], .gem-attachment-content.loading';
   let attachFailure = null;
   const previews = () => safe(() => [...document.querySelectorAll(PREVIEW)], []);
@@ -411,7 +527,8 @@ var CLF_GEMINI_DOM = (() => {
   async function attachFiles(files, ms = 120_000) {
     attachFailure = null;
     if (!files?.length) return true;
-    for (const button of previews().flatMap(preview => [...preview.querySelectorAll('button[aria-label="Remove attachment"]')])) button.click();
+    // The 2026-12-17 tile names its file: "Remove notes.txt".
+    for (const button of previews().flatMap(preview => [...preview.querySelectorAll('button[aria-label="Remove attachment"], button[aria-label^="Remove "]')])) button.click();
     if (!(await until(() => previews().length === 0, 5000))) { attachFailure = 'old-attachments'; return false; }
     let inputs = uploadInputs();
     if (!inputs.media) {
@@ -425,7 +542,8 @@ var CLF_GEMINI_DOM = (() => {
     for (const media of [true, false]) {
       const group = made.filter(entry => entry.media === media).map(entry => entry.file);
       if (!group.length) continue;
-      const input = media ? inputs.media : inputs.docs;
+      // The 2026-12-17 image field takes one file; its neighbour takes any number of any kind.
+      const input = media && (group.length === 1 || inputs.media?.multiple || !inputs.docs?.multiple) ? inputs.media : inputs.docs;
       if (!input) { attachFailure = media ? 'no-image-field' : 'no-file-field'; return false; }
       try {
         const transfer = new DataTransfer();
@@ -479,7 +597,7 @@ var CLF_GEMINI_DOM = (() => {
     return copy;
   }
   /** Gemini's own controls inside an answer (copy, download, table export), never answer text. */
-  const CHROME = 'button, gem-icon-button, mat-icon, .code-block-decoration, .table-footer, .hide-from-message-actions';
+  const CHROME = 'button, gem-icon-button, mat-icon, .code-block-decoration, .table-footer, .hide-from-message-actions, [data-hide-from-message-actions], [aria-hidden="true"]';
   const BLOCKS = 'p, pre, table, ul, ol, h1, h2, h3, h4, h5, h6, blockquote, hr, code-block, div';
   /**
    * The answer as Markdown, which the app draws: paragraphs, headings, code with its language,
@@ -557,16 +675,40 @@ var CLF_GEMINI_DOM = (() => {
     }, null);
   }
 
+  const USER = 'section[data-test-id="user-query"]', ANSWER = 'section[data-test-id="model-response"]';
+  /** The 2026-12-17 page's turns: the element carrying Gemini's turn id around a question and its answer. */
+  function newTurnNodes() {
+    const stop = document.querySelector('article[aria-label="Conversation"], [data-test-id="chat-container"]');
+    const nodes = [];
+    for (const section of document.querySelectorAll(`${USER}, ${ANSWER}`)) {
+      let node = section.parentElement;
+      while (node && node !== stop && !node.id) node = node.parentElement;
+      if (node && node !== stop && !nodes.includes(node)) nodes.push(node);
+    }
+    return nodes;
+  }
+  /** Text without Gemini's buttons and hidden icons (a question's Copy and Edit, an answer's toolbar). */
+  const bare = node => {
+    if (!node) return '';
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll('button, [role="toolbar"], [aria-hidden="true"]').forEach(n => n.remove());
+    return text(copy);
+  };
+
   /** Conversation turns in page order, each with Gemini's own turn id. */
   function turns() {
     return safe(() => {
       const root = document.querySelector(HISTORY) || document;
-      return [...root.querySelectorAll(TURN)].map(node => {
-        const user = node.querySelector('user-query');
-        const answer = node.querySelector('model-response');
-        const shown = answer ? answer.querySelector('message-content .markdown') || answer.querySelector('message-content') : null;
+      const old = [...root.querySelectorAll(TURN)];
+      return (old.length ? old : newTurnNodes()).map(node => {
+        const user = node.querySelector('user-query') || node.querySelector(USER);
+        const answer = node.querySelector('model-response') || node.querySelector(ANSWER);
+        // The new answer: its inner copy host (the outer one also holds Gemini's own controls).
+        const status = answer?.getAttribute('data-turn-status') ?? null;
+        const shown = !answer ? null : answer.querySelector('message-content .markdown') || answer.querySelector('message-content')
+          || [...answer.querySelectorAll('[data-inline-copy-host]')].find(host => !host.hasAttribute('data-model-response-turn-id')) || null;
         const clean = prose(shown);
-        const userText = user ? text(user.querySelector('.query-text') || user).replace(/^You said\s*/, '') : '';
+        const userText = !user ? '' : user.matches(USER) ? bare(user) : text(user.querySelector('.query-text') || user).replace(/^You said\s*/, '');
         return {
           id: node.id || null,
           user: userText,
@@ -577,11 +719,14 @@ var CLF_GEMINI_DOM = (() => {
           card: !!answer?.querySelector('remy-confirmation-card-v2'),
           // While Gemini works it shows a changing headline of its thinking here (live 2026-11-27:
           // "Calculating prime numbers …", then "Evaluating …"); it is empty once the answer is done.
-          thinking: answer ? text(answer.querySelector('thinking-overlay .animated-thinking-content') || answer.querySelector('thinking-overlay')).slice(0, 300) : '',
+          // The new page shows "Thinking…", then "Connecting to <app>", in the answer until its text starts.
+          thinking: !answer ? '' : (status === 'pending' || status === 'streaming') && !shown ? bare(answer).slice(0, 300)
+            : text(answer.querySelector('thinking-overlay .animated-thinking-content') || answer.querySelector('thinking-overlay')).slice(0, 300),
           // Gemini keeps `processing-state-visible` on finished answers too (live, 2026-11-20), so it
           // proves nothing; only a busy marker does. The page-level Stop button is the real signal,
           // which snapshot() and the content script combine with this.
-          final: !!answer && !answer.querySelector('[aria-busy="true"]'),
+          // The new page says so itself: data-turn-status pending, streaming, then settled (live 2026-12-17).
+          final: !!answer && (status ? status === 'settled' : !answer.querySelector('[aria-busy="true"]')),
         };
       });
     }, []);
@@ -830,7 +975,7 @@ var CLF_GEMINI_DOM = (() => {
   return {
     conversationId, composer, onChatPage, sendButton, stopButton, generating, signInState, account,
     selectedModeLabel, readOpenModes, readOpenThinkingLevels, inspectModes, selectMode, modeFailure: () => modeFailure, modeNote: () => modeNote,
-    selectThinkingLevel, insertPrompt, composerText, mentionOptions, mentionConnector, appendPrompt, attachFiles, attachFailure: () => attachFailure,
+    selectThinkingLevel, insertPrompt, composerText, mentionOptions, mentionConnector, mentionSeen: () => mentionSeen.join('; '), appendPrompt, attachFiles, attachFailure: () => attachFailure,
     send, stopGeneration, turns, errors, sleep,
     localized, snapshot, parseOption,
     onCustomApps, customAppCard, customAppCards, settledList, readCustomAppUrl, backToList, detailsMoreOptions, fillCreateForm, highlight, waitFor, visibleCreate, deleteCustomApp, connectStep, saveStep, allowAllActions,

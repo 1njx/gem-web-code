@@ -490,7 +490,7 @@ const resultSchema = z.object({
   approval: z.string().max(300).optional(),
   thinking: z.string().max(300).optional(),
   // Why a step failed, for the log only ("mode picker", "mode missing", …).
-  detail: z.string().max(200).optional(),
+  detail: z.string().max(1500).optional(),
   conversationId: z.string().regex(GEMINI_NATIVE_ID).nullable().optional(),
   turnId: z.string().max(80).nullable().optional(),
   answer: z.string().max(512_000).optional(),

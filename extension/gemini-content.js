@@ -224,7 +224,21 @@
       return result(command, { stage: 'navigating' });
     }
     // A page that just loaded draws its composer a moment later.
-    if (!(await dom.waitFor(dom.composer, 15000))) return result(command, { stage: 'failed', error: 'composer-unavailable' });
+    if (!(await dom.waitFor(dom.composer, 15000))) {
+      // What the page shows instead (a banner or a read-only box), so the log says why.
+      // Tags and attributes only, never the chat's text: Gemini redrew its page on 2026-12-17.
+      const tag = n => {
+        const attrs = ['role', 'contenteditable', 'aria-label', 'placeholder', 'data-placeholder', 'data-test-id', 'type']
+          .filter(a => n.hasAttribute(a)).map(a => `${a}=${String(n.getAttribute(a)).slice(0, 30)}`);
+        return `${n.tagName.toLowerCase()}${n.classList.length ? '.' + [...n.classList].slice(0, 2).join('.') : ''}${attrs.length ? '[' + attrs.join(' ') + ']' : ''}`;
+      };
+      const boxes = [...document.querySelectorAll('[contenteditable="true"], textarea, [role="textbox"], input[type="text"]')].slice(0, 3)
+        .map(n => { const up = []; for (let p = n.parentElement; p && up.length < 5; p = p.parentElement) up.push(tag(p)); return `${tag(n)} < ${up.join(' < ')}`; });
+      // Only the composer's own buttons: the side bar's carry chat titles.
+      const buttons = [...document.querySelectorAll('form button[aria-label]')].map(b => b.getAttribute('aria-label').slice(0, 25)).slice(0, 25);
+      return result(command, { stage: 'failed', error: 'composer-unavailable',
+        detail: `no message box after 15 s; boxes: ${boxes.join(' || ') || 'none'}; buttons: ${buttons.join('|')}`.slice(0, 1500) });
+    }
     // A send continuing a stuck reply reloads the tab once first: Gemini's page stays stuck until then.
     if (command.reload && sessionStorage.getItem('clf-reloaded') !== command.id) {
       sessionStorage.setItem('clf-reloaded', command.id);
@@ -264,16 +278,22 @@
       return result(command, { stage: 'failed', error: 'attachment-failed', detail: dom.attachFailure() || 'unknown' });
     }
     if (command.connector) {
-      const trustedAt = async () => !!(await message({ type: 'gemini_type_at' }))?.ok;
-      let mentioned = await dom.mentionConnector(command.connector, () => true, trustedAt);
-      if (!mentioned && sameApp(command.connector, CORE) && (mentioned = await dom.mentionConnector(LEGACY_CORE, () => true, trustedAt))) {
-        // Full access then answers the old app's approval cards, which carry its old name.
-        if (sameApp(command.alwaysAllow, CORE)) command.alwaysAllow = LEGACY_CORE;
+      const trustedAt = async text => !!(await message({ type: 'gemini_type_at', text }))?.ok;
+      // Gemini names Core from its server name, "Chat On Steroids Core" (live 2026-12-17), so that name is
+      // tried first: each name Gemini does not offer costs seconds of typing and waiting.
+      let mentioned = sameApp(command.connector, CORE) && await dom.mentionConnector(LEGACY_CORE, () => true, trustedAt);
+      // Full access then answers the app's approval cards, which carry that name.
+      if (mentioned && sameApp(command.alwaysAllow, CORE)) command.alwaysAllow = LEGACY_CORE;
+      if (!mentioned) mentioned = await dom.mentionConnector(command.connector, () => true, trustedAt);
+      if (!mentioned) {
+        return result(command, { stage: 'failed', error: 'connector-not-offered', connector: command.connector,
+          detail: `offered ${dom.mentionSeen?.() || 'nothing'}`.slice(0, 200) });
       }
-      if (!mentioned) return result(command, { stage: 'failed', error: 'connector-not-offered', connector: command.connector });
-      if (command.prompt && !dom.appendPrompt(` ${command.prompt}`)) return result(command, { stage: 'failed', error: 'composer-unavailable' });
-    } else if (command.prompt && !dom.insertPrompt(command.prompt)) {
-      return result(command, { stage: 'failed', error: 'composer-unavailable' });
+      if (command.prompt && !(await dom.appendPrompt(` ${command.prompt}`))) {
+        return result(command, { stage: 'failed', error: 'composer-unavailable', detail: 'prompt not added after the app mention' });
+      }
+    } else if (command.prompt && !(await dom.insertPrompt(command.prompt))) {
+      return result(command, { stage: 'failed', error: 'composer-unavailable', detail: 'prompt not inserted' });
     }
     const before = dom.turns().length;
     // Claim the send with the app first: only a command the app still owns may be sent, once.

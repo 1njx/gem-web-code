@@ -160,11 +160,11 @@ it("never reports Gemini's tool approval card as the answer; Full access presses
   expect(focused).toEqual([]);
 }, 30_000);
 
-it('mentions the app under its pre-2.3.0 name when Gemini offers only that one, and Full access answers its card', async () => {
+it('mentions Core under the name Gemini gives it, "Chat On Steroids Core", first, and Full access answers its card', async () => {
   const done = (r: Array<Record<string, unknown>>) => r.some(x => ['completed', 'failed'].includes(String(x.stage)));
   const { results, mentioned } = await sendWithApproval('Gem Web Code Core', done,
     { connector: 'Gem Web Code Core', cardApp: 'Chat On Steroids Core', offered: ['Chat On Steroids Core'] });
-  expect(mentioned).toEqual(['Gem Web Code Core', 'Chat On Steroids Core']);
+  expect(mentioned).toEqual(['Chat On Steroids Core']);
   expect(results.map(r => r.stage)).toEqual(['sending', 'sent', 'completed']);
   dom!.window.close(); dom = null;
   const missing = await sendWithApproval(null, done, { connector: 'Gem Web Code Core', offered: [] });

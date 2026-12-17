@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 const source = readFileSync(new URL('../extension/gemini-dom.js', import.meta.url), 'utf8');
 
@@ -18,9 +18,9 @@ interface GeminiDom {
   attachFiles(files: Array<{ name: string; mimeType: string; base64: string }>, ms?: number): Promise<boolean>;
   attachFailure(): string | null;
   selectThinkingLevel(level: string): Promise<boolean>;
-  insertPrompt(text: string): boolean;
+  insertPrompt(text: string): Promise<boolean>;
   composerText(): string;
-  mentionConnector(name: string, current?: () => boolean, openMenu?: (() => Promise<boolean>) | null): Promise<boolean>;
+  mentionConnector(name: string, current?: () => boolean, openMenu?: ((text: string) => Promise<boolean>) | null): Promise<boolean>;
   send(options?: { acceptanceTimeoutMs?: number }): Promise<boolean>;
   generating(): boolean;
   stopGeneration(): boolean;
@@ -314,7 +314,7 @@ describe('Gemini page adapter', () => {
   });
 
   it('inserts a prompt and sends it, accepting when Gemini shows Stop', async () => {
-    expect(api.insertPrompt('Reply with PONG')).toBe(true);
+    expect(await api.insertPrompt('Reply with PONG')).toBe(true);
     expect(api.composerText()).toBe('Reply with PONG');
     const sendButton = document.querySelector('button[aria-label="Send message"]')!;
     sendButton.addEventListener('click', () => {
@@ -327,7 +327,7 @@ describe('Gemini page adapter', () => {
 
   it('does not claim a send when the button never becomes usable', async () => {
     document.querySelector('button[aria-label="Send message"]')!.setAttribute('disabled', '');
-    api.insertPrompt('x');
+    await api.insertPrompt('x');
     expect(await api.send({ acceptanceTimeoutMs: 300 })).toBe(false);
   });
 
@@ -431,6 +431,61 @@ describe('Gemini page adapter', () => {
       expect(api.composerText()).toBe('');
     });
 
+    it("types the name's first word to filter a menu that leaves the app out (live 2026-12-16)", async () => {
+      const box = document.querySelector('rich-textarea .ql-editor')!;
+      // The test page has no editing commands; these do what Chrome's do in the composer.
+      const original = document.execCommand;
+      document.execCommand = ((command: string, _ui?: boolean, value?: string) => {
+        if (command === 'insertText') box.textContent = (box.textContent ?? '') + value;
+        else if (command === 'delete') box.textContent = '';
+        return true;
+      }) as typeof document.execCommand;
+      onTestFinished(() => { document.execCommand = original; });
+      const offer = (labels: string[]) => {
+        document.getElementById('overlay')!.innerHTML = labels.map(label => `<button role="menuitem" aria-label="${label}">${label}</button>`).join('');
+        for (const option of document.querySelectorAll('#overlay button')) option.addEventListener('click', () => {
+          const chosen = option.getAttribute('aria-label')!.split(',')[0];
+          box.innerHTML = `<p><span class="inline-chip" data-chip-raw-text="@${chosen}">${chosen}</span> </p>`;
+          document.getElementById('overlay')!.innerHTML = '';
+        });
+      };
+      box.addEventListener('keyup', () => {
+        const typed = box.textContent ?? '';
+        if (typed === '@') offer(['Google Keep, Notes', 'Google Tasks, Tasks', 'monochrome']);
+        else if (typed.startsWith('@')) offer(['Gem Web Code Core, Your computer', 'Gemini Notebook, Notebooks'].filter(l => l.toLowerCase().startsWith(typed.slice(1).toLowerCase())));
+      });
+      expect(await api.mentionConnector('Gem Web Code Core')).toBe(true);
+      expect(document.querySelector('rich-textarea [data-chip-raw-text]')!.getAttribute('data-chip-raw-text')).toBe('@Gem Web Code Core');
+      expect(await api.mentionConnector('Chat On Steroids Plugins')).toBe(false);
+      expect(api.composerText()).toBe('');
+    });
+
+    it('types the filter word as real keys when the page ignores synthetic typing (live 2026-12-16)', async () => {
+      const box = document.querySelector('rich-textarea .ql-editor')!;
+      const offer = (labels: string[]) => {
+        document.getElementById('overlay')!.innerHTML = labels.map(label => `<button role="menuitem" aria-label="${label}">${label}</button>`).join('');
+        for (const option of document.querySelectorAll('#overlay button')) option.addEventListener('click', () => {
+          const chosen = option.getAttribute('aria-label')!.split(',')[0];
+          box.innerHTML = `<p><span class="inline-chip" data-chip-raw-text="@${chosen}">${chosen}</span> </p>`;
+          document.getElementById('overlay')!.innerHTML = '';
+        });
+      };
+      // Synthetic keys open only the unfiltered menu; real keys ("@Gem") filter it.
+      box.addEventListener('keyup', event => { if ((event as KeyboardEvent).key === '@') offer(['Google Keep, Notes', 'monochrome']); });
+      const typed: string[] = [];
+      const openMenu = async (text: string) => {
+        typed.push(text);
+        offer(text === '@' ? ['Google Keep, Notes', 'monochrome'] : ['Gem Web Code Core, Your computer', 'Gemini Notebook, Notebooks'].filter(l => l.toLowerCase().startsWith(text.slice(1).toLowerCase())));
+        return true;
+      };
+      expect(await api.mentionConnector('Gem Web Code Core', () => true, openMenu)).toBe(true);
+      expect(typed).toEqual(['@', '@Gem']);
+      expect(document.querySelector('rich-textarea [data-chip-raw-text]')!.getAttribute('data-chip-raw-text')).toBe('@Gem Web Code Core');
+      expect(await api.mentionConnector('Chat On Steroids Core', () => true, openMenu)).toBe(false);
+      expect((api as unknown as { mentionSeen(): string }).mentionSeen()).toBe('@: Google Keep|monochrome; @*: Google Keep|monochrome; @Chat: Google Keep|monochrome; @Chat*: no menu, box \"\"');
+      expect(api.composerText()).toBe('');
+    }, 30_000);
+
     it('fails without a trusted fallback instead of sending a plain-text mention', async () => {
       expect(await api.mentionConnector('Gem Web Code Core')).toBe(false);
       expect(api.composerText()).toBe('');
@@ -451,10 +506,10 @@ describe('Gemini page adapter', () => {
     expect(api.localized()).toBe(true);
   });
 
-  it('never throws when the page has none of its anchors', () => {
+  it('never throws when the page has none of its anchors', async () => {
     document.body.innerHTML = '';
     expect(api.snapshot()).toMatchObject({ signIn: 'unknown', account: null, composerReady: false, generating: false, turnCount: 0, lastTurn: null });
-    expect(api.insertPrompt('x')).toBe(false);
+    expect(await api.insertPrompt('x')).toBe(false);
     expect(api.stopGeneration()).toBe(false);
   });
 });
@@ -468,6 +523,119 @@ const APPS = `
   <div class="content">Gem Web Code Core</div><div class="card-action-container"><button aria-label="More options"></button></div></customize-card>
 </div></section>
 <div id="details"></div><div id="dialogs"></div>`;
+
+// The page Gemini rolled out per account on 2026-12-17 (live markup, trimmed; class names are generated and left out).
+const NEW_PAGE = `
+<a aria-label="Google Account: Pat pat@example.com" href="#"></a>
+<div data-test-id="chat-container"><article aria-label="Conversation"><div role="presentation" id="turns"></div></article></div>
+<form>
+  <div aria-label="Ask Gemini" contenteditable="true" data-test-id="prompt-input" role="textbox" data-lexical-editor="true"><p><br></p></div>
+  <button aria-label="Open input menu to select tools and upload types" type="button" aria-haspopup="menu"><span aria-hidden="true">plus</span></button>
+  <button aria-label="Selected model: Hydrogen" data-test-id="bard-mode-menu-button" type="button" aria-haspopup="menu" aria-expanded="false"><span>Hydrogen</span><span aria-hidden="true">keyboard_arrow_down</span></button>
+  <button aria-label="Send message" data-test-id="send-button" type="submit"><span aria-hidden="true">send</span></button>
+</form>
+<div id="overlay"></div>`;
+const option = (role: string, icon: string, title: string, sub: string, checked?: boolean) =>
+  `<div role="${role}"${checked === undefined ? '' : ` aria-checked="${checked}"`}><div><div>${icon ? `<span aria-hidden="true">${icon}</span>` : ''}</div><div><span>${title}</span><span>${sub}</span></div></div></div>`;
+
+describe('the 2026-12-17 Gemini page', () => {
+  let box: HTMLElement;
+  beforeEach(() => {
+    dom.window.close();
+    dom = new JSDOM(NEW_PAGE, { url: 'https://gemini.google.com/app/4d73a7e9ded0e8ea', runScripts: 'outside-only', pretendToBeVisual: true });
+    document = dom.window.document;
+    document.documentElement.lang = 'en';
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'getClientRects', { value() { return this.hidden ? [] : [{ width: 10, height: 10 }]; } });
+    box = document.querySelector('[data-test-id="prompt-input"]')!;
+    // Lexical, as measured live: a paste keeps each line as a paragraph; its delete input event empties the box.
+    box.addEventListener('paste', event => {
+      event.preventDefault();
+      const lines = (event as ClipboardEvent).clipboardData!.getData('text/plain').split('\n');
+      const html = lines.map(line => `<p>${line ? `<span data-lexical-text="true">${line}</span>` : '<br>'}</p>`).join('');
+      if (box.textContent) box.lastElementChild!.insertAdjacentHTML('beforeend', html.replace(/^<p>|<\/p>.*$/gs, '')), box.insertAdjacentHTML('beforeend', html.replace(/^<p>.*?<\/p>/s, ''));
+      else box.innerHTML = html;
+    });
+    box.addEventListener('beforeinput', event => { if ((event as InputEvent).inputType === 'deleteContentBackward') box.innerHTML = '<p><br></p>'; });
+    // jsdom has no clipboard types: a minimal stand-in carrying the text.
+    (dom.window as unknown as Record<string, unknown>).DataTransfer = class { data = new Map<string, string>(); setData(k: string, v: string) { this.data.set(k, v); } getData(k: string) { return this.data.get(k) ?? ''; } };
+    (dom.window as unknown as Record<string, unknown>).ClipboardEvent = class extends dom.window.Event { clipboardData: unknown; constructor(type: string, init: { clipboardData: unknown } & EventInit) { super(type, init); this.clipboardData = init.clipboardData; } };
+    const button = document.querySelector('[data-test-id="bard-mode-menu-button"]')!;
+    const overlay = document.getElementById('overlay')!;
+    let selected = 'Everyday help';
+    const close = () => { overlay.innerHTML = ''; button.setAttribute('aria-expanded', 'false'); };
+    button.addEventListener('click', () => {
+      if (button.getAttribute('aria-expanded') === 'true') { close(); return; }
+      overlay.innerHTML = `<div role="menu">${[['Auto', 'Adapts to your needs'], ['Everyday help', '4 Hydrogen'], ['Deeper analysis', '4 Neon']]
+        .map(([title, sub]) => option('menuitemradio', title === selected ? 'check_small' : '', title!, sub!, title === selected)).join('')}
+        ${option('menuitem', 'lock', 'Code &amp; complex work', '4 Carbon')}<div role="separator"></div>
+        <div role="menuitem"><div><div></div><div><span>Thinking level</span><span>Low</span></div><div><span aria-hidden="true">keyboard_arrow_right</span></div></div></div></div>`;
+      button.setAttribute('aria-expanded', 'true');
+      for (const item of overlay.querySelectorAll('[role="menuitemradio"]')) item.addEventListener('click', () => {
+        selected = item.querySelector('span:not([aria-hidden])')!.textContent!;
+        button.setAttribute('aria-label', `Selected model: ${item.textContent!.match(/4 (\w+)/)?.[1] ?? 'Auto'}`);
+        close();
+      });
+      const levels = [...overlay.querySelectorAll('[role="menuitem"]')].at(-1)!;
+      levels.addEventListener('click', () => overlay.insertAdjacentHTML('beforeend', `<div role="menu">${option('menuitemradio', 'check_small', 'Low', 'Fast and efficient', true)}${option('menuitemradio', '', 'High', 'Extra thorough', false)}</div>`));
+    });
+    document.addEventListener('keydown', event => { if ((event as KeyboardEvent).key === 'Escape') close(); });
+    dom.window.eval(source);
+    api = (dom.window as unknown as { CLF_GEMINI_DOM: GeminiDom }).CLF_GEMINI_DOM;
+  });
+
+  it('pastes a message so its lines stay lines, and empties the box through its own delete event', async () => {
+    expect(await api.insertPrompt('line one\nline two')).toBe(true);
+    expect([...box.querySelectorAll('p')].map(p => p.textContent)).toEqual(['line one', 'line two']);
+  });
+
+  it('reads the modes without ids under the ids the old page gave, and selects one by that id', async () => {
+    expect(api.selectedModeLabel()).toBe('Hydrogen');
+    const found = await api.inspectModes();
+    expect(found!.modes.map(m => [m.id, m.title, m.model, m.available, m.reason])).toEqual([
+      ['8c46e95b1a07cecc', 'Auto', null, true, null],
+      ['56fdd199312815e2', 'Everyday help', 'Gemini 4 Hydrogen', true, null],
+      ['e6fa609c3fa255c0', 'Deeper analysis', 'Gemini 4 Neon', true, null],
+      ['upsell_code_complex_work', 'Code & complex work', 'Gemini 4 Carbon', false, 'requires-upgrade'],
+    ]);
+    expect(found!.thinkingLevels.map(l => l.label)).toEqual(['Low', 'High']);
+    expect(await api.selectMode('e6fa609c3fa255c0')).toBe(true);
+    expect(api.selectedModeLabel()).toBe('Neon');
+    expect(await api.selectMode('upsell_code_complex_work')).toBe(false);
+    expect(api.modeFailure()).toBe('upsell');
+  });
+
+  it('lists turns by their turn ids, with the answer, the thinking line and Gemini\'s own status', () => {
+    const turn = (id: string, status: string, answer: string) => `<div id="${id}"><div><section aria-label="You" data-test-id="user-query"><div><p><span data-at-mention-chip="true">Chat On Steroids Core</span><span> List it.</span></p></div>
+      <div><button aria-label="Copy prompt"><span aria-hidden="true">content_copy</span></button></div></section>
+      <section aria-label="Gemini" data-test-id="model-response" data-turn-status="${status}">${answer}
+      <div role="toolbar" aria-label="Response actions"><button aria-label="Copy response"><span aria-hidden="true">content_copy</span></button></div></section></div></div>`;
+    const host = (body: string) => `<div data-inline-copy-host="" data-model-response-turn-id="r_1"><div><div data-inline-copy-host="">${body}</div></div></div>`;
+    document.getElementById('turns')!.innerHTML = turn('5d2739960ae9f1d9', 'settled', host('<div><p><span>OK</span></p></div><div><ul><li><div aria-hidden="true" data-hide-from-message-actions=""><svg></svg></div><div><p>one</p></div></li></ul></div>'))
+      + turn('23fb1dc658f72efb', 'pending', '<div>Connecting to Chat On Steroids Core</div>');
+    const [done, working] = api.turns() as unknown as Array<{ id: string; user: string; answer: string; final: boolean; thinking: string }>;
+    expect(done).toMatchObject({ id: '5d2739960ae9f1d9', user: 'Chat On Steroids Core List it.', answer: 'OK\n\n- one', final: true, thinking: '' });
+    expect(working).toMatchObject({ id: '23fb1dc658f72efb', answer: '', final: false, thinking: 'Connecting to Chat On Steroids Core' });
+  });
+
+  it('types "@" and the name\'s first word as real keys at once, and takes the app from the filtered menu', async () => {
+    const typed: string[] = [];
+    const openMenu = async (text: string) => {
+      typed.push(text);
+      const overlay = document.getElementById('overlay')!;
+      overlay.innerHTML = `<div role="menu" aria-label="Mentions">${['Any.do, Tasks', 'Chat On Steroids Core', 'Chat On Steroids Plugins']
+        .map(label => `<button role="menuitem" aria-label="${label}">${label}</button>`).join('')}</div>`;
+      for (const item of overlay.querySelectorAll('button')) item.addEventListener('click', () => {
+        box.innerHTML = `<p><span data-at-mention-chip="true" data-lexical-text="true">${item.getAttribute('aria-label')!.split(',')[0]}</span><span> </span></p>`;
+        overlay.innerHTML = '';
+      });
+      return true;
+    };
+    expect(await api.mentionConnector('Chat On Steroids Core', () => true, openMenu)).toBe(true);
+    expect(typed).toEqual(['@Chat']);
+    expect(await api.mentionConnector('Gem Web Code Core', () => true, openMenu)).toBe(false);
+    expect(typed).toEqual(['@Chat', '@Gem']);
+  }, 20_000);
+});
 
 describe('Gemini custom apps page', () => {
   const url = `https://new-name.trycloudflare.com/mcp/core/${'a'.repeat(43)}`;
