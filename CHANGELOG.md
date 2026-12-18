@@ -9,6 +9,24 @@ The app and the browser extension in `extension/` are versioned together. **Relo
 extension after updating the app**. If their bridge protocols are incompatible,
 the app refuses the extension and asks you to reload the matching copy.
 
+## [2.3.13] — Better voice typing, and Gemini sends from a minimized window
+
+### Added
+
+- **Voice typing with your own Google API key (Windows).** The first click on the microphone asks
+  for a key, with a link to get a free one. With a key, your speech goes to Google's live speech
+  model, which covers 88 languages. The key is checked with Google and stored encrypted on your
+  computer. With a free key, Google may use the audio to improve its products.
+- **Voice typing without a key stays as it was.** Choose "Use without a key" to keep voice typing
+  as it was; it is not asked again. Right-click the microphone to add, replace or remove the key
+  later.
+
+### Fixed
+
+- **Gemini sends from a minimized window.** Gemini messages failed with "Gemini did not offer a
+  connected app with that name" while Gemini's window was minimized, which often happened after
+  reconnecting. They now send.
+
 ## [2.3.12] — Gemini works on its new page
 
 ### Fixed
