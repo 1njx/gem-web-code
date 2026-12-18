@@ -63,7 +63,7 @@ export interface ParsedBackup {
  * phone notifications' access token (#1800), whose server and topic travel in the settings.
  */
 export function exportableSecret(key: string): boolean {
-  return key === 'openaiApiKey' || key === 'openRouterApiKey' || key === 'customProviderApiKey' || key === 'ntfyToken' || key.startsWith('plugin:');
+  return key === 'openaiApiKey' || key === 'openRouterApiKey' || key === 'customProviderApiKey' || key === 'googleVoiceApiKey' || key === 'ntfyToken' || key.startsWith('plugin:');
 }
 
 const isPlainObject = (value: unknown): value is Settings =>

@@ -5,7 +5,15 @@ microphone button to begin listening, speak, and click again to finish. Recognit
 results appear in the current message draft; the app **never sends the message
 automatically**. You can review and edit the text before choosing Send.
 
-Dictation uses Windows' own dictation engine (`Windows.Media.SpeechRecognition`, the
+**Best accuracy: your own Google key.** The first click on the microphone asks for a Google API key.
+Get a free one at <https://aistudio.google.com/apikey>, paste it and choose **Save**; dictation then uses
+Google's live speech model, in 88 languages. The key is checked with Google and stored encrypted on this
+computer. Choose **Use without a key** to dictate as described below. Right-click the microphone to add,
+replace or remove the key later. If Google cannot be reached, the next click uses this computer's own
+recognition.
+
+Without a key, Gem Web Code downloads an on-device speech model on first use, which covers 25 European
+languages. Until it is ready, and where it cannot run, dictation uses Windows' own dictation engine (`Windows.Media.SpeechRecognition`, the
 one behind Windows voice typing). It writes punctuation and follows the Windows speech
 language. It needs a working microphone, Windows microphone access for desktop apps,
 and **Online speech recognition** turned on in Windows' speech privacy settings.
@@ -20,8 +28,9 @@ language family, then the first one installed.
 If the status line reports a microphone problem, check Windows' microphone privacy
 setting for desktop apps and the selected recording device.
 
-**Where audio goes.** Gem Web Code never saves audio and never sends it anywhere
-itself; it only receives recognized text and status through its own internal channel.
+**Where audio goes.** Gem Web Code never saves audio. With a Google key it sends your speech to
+Google while you dictate, and with a free key Google may use it to improve its products. Without a
+key it sends audio nowhere itself.
 With Online speech recognition on, Windows sends your speech to Microsoft to recognize
 it, as it does for Windows voice typing. The offline fallback keeps audio on the
 computer. Text becomes part of a chat request only after you explicitly send the draft.
@@ -40,7 +49,7 @@ device without relying on a graceful shutdown.
 To exercise the protocol, run:
 
 ```sh
-npx vitest run test/dictation.test.ts test/dictation-lifecycle.test.ts test/renderer-dictation.test.ts
+npx vitest run test/dictation.test.ts test/dictation-google.test.ts test/dictation-lifecycle.test.ts test/renderer-dictation.test.ts
 ```
 
 On a Windows machine with a prepared speech WAV, the optional

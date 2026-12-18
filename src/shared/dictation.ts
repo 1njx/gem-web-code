@@ -1,5 +1,5 @@
 /**
- * Speech-to-text events from the opt-in recognizer. Audio for the on-device model crosses IPC in memory only.
+ * Speech-to-text events from the opt-in recognizer. Audio the window records crosses IPC in memory only.
  * `engine` on listening says which Windows recognizer runs: `modern` is Windows' online
  * dictation (punctuation, current accuracy), `legacy` the offline System.Speech fallback.
  */
@@ -8,7 +8,8 @@ export type DictationEvent =
   // `download`: progress of the on-device model while Windows dictation stands in for it.
   | { type: 'status'; status: 'starting' | 'listening' | 'stopped'; engine?: DictationEngine; download?: number | 'failed' }
   | { type: 'partial' | 'final'; text: string }
-  | { type: 'error'; message: string };
+  // `key`: Google refused the saved key, so the window asks for another.
+  | { type: 'error'; message: string; key?: true };
 
 /** Ignore untrusted child stdout, malformed JSON and implausibly large transcripts. */
 export function parseDictationEvent(line: string): DictationEvent | null {

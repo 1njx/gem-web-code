@@ -4225,5 +4225,13 @@
   "Voice recognition could not start. Click the microphone again to use Windows dictation.": "Không khởi động được nhận dạng giọng nói. Nhấp lại vào micrô để dùng đọc chính tả của Windows.",
   "Gemini usage limit": "Giới hạn sử dụng Gemini",
   "until {0} (in {1})": "đến {0} (còn {1})",
-  "Hide until it resets": "Ẩn cho đến khi đặt lại"
+  "Hide until it resets": "Ẩn cho đến khi đặt lại",
+  "Better voice typing": "Nhập bằng giọng nói tốt hơn",
+  "Get a free Google API key": "Nhận khóa API Google miễn phí",
+  "Copy the key and paste it here.": "Sao chép khóa rồi dán vào đây.",
+  "Your speech is sent to Google. With a free key, Google may use it to improve its products. Right-click the microphone to change this later.": "Giọng nói của bạn được gửi đến Google. Với khóa miễn phí, Google có thể dùng giọng nói đó để cải thiện sản phẩm. Nhấp chuột phải vào micrô để thay đổi sau.",
+  "Use without a key": "Dùng không cần khóa",
+  "Google did not accept this key. Check that you copied all of it. A new key can take a minute to work.": "Google không chấp nhận khóa này. Hãy kiểm tra xem bạn đã sao chép đầy đủ chưa. Khóa mới có thể mất một phút để hoạt động.",
+  "Could not reach Google. Check your internet connection and try again.": "Không thể kết nối với Google. Hãy kiểm tra kết nối internet rồi thử lại.",
+  "Google voice is not available right now. Click the microphone again to use the voice recognition on this PC.": "Tính năng giọng nói của Google hiện không khả dụng. Nhấp lại vào micrô để dùng nhận dạng giọng nói trên PC này."
 }

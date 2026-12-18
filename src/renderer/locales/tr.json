@@ -4311,5 +4311,13 @@
   "Voice recognition could not start. Click the microphone again to use Windows dictation.": "Ses tanıma başlatılamadı. Windows dikte özelliğini kullanmak için mikrofona tekrar tıklayın.",
   "Gemini usage limit": "Gemini kullanım sınırı",
   "until {0} (in {1})": "{0} saatine kadar ({1} sonra)",
-  "Hide until it resets": "Sıfırlanana kadar gizle"
+  "Hide until it resets": "Sıfırlanana kadar gizle",
+  "Better voice typing": "Daha iyi sesle yazma",
+  "Get a free Google API key": "Ücretsiz Google API anahtarı al",
+  "Copy the key and paste it here.": "Anahtarı kopyalayıp buraya yapıştırın.",
+  "Your speech is sent to Google. With a free key, Google may use it to improve its products. Right-click the microphone to change this later.": "Konuşmanız Google'a gönderilir. Ücretsiz anahtarda Google bunu ürünlerini geliştirmek için kullanabilir. Bunu daha sonra değiştirmek için mikrofona sağ tıklayın.",
+  "Use without a key": "Anahtarsız kullan",
+  "Google did not accept this key. Check that you copied all of it. A new key can take a minute to work.": "Google bu anahtarı kabul etmedi. Tamamını kopyaladığınızı kontrol edin. Yeni bir anahtarın çalışması bir dakika sürebilir.",
+  "Could not reach Google. Check your internet connection and try again.": "Google'a ulaşılamadı. İnternet bağlantınızı kontrol edip yeniden deneyin.",
+  "Google voice is not available right now. Click the microphone again to use the voice recognition on this PC.": "Google ses tanıma şu anda kullanılamıyor. Bu bilgisayarın ses tanımasını kullanmak için mikrofona yeniden tıklayın."
 }

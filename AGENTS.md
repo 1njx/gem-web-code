@@ -2914,7 +2914,7 @@ adapter; do not make each feature guess a different composer or terminal message
 
 `active-tabs.js` projects the bridge's existing `nonDiscardableConversations` policy into
 lightweight debugger focus-emulation leases, plus exact still-pending input openings and the
-elected model-catalog operation. At most 64 ChatGPT tabs receive rendering protection. No
+elected model-catalog operation. At most 64 ChatGPT and Gemini tabs receive rendering protection. No
 Runtime/Network capture, synthetic input, global Chrome flags or selected-tab/OS focus change
 is involved. Idle/personal tabs and pins alone earn no lease. Input election refreshes this same
 policy before native preparation and its offer. A reused page retains its exact document,
@@ -2931,7 +2931,10 @@ document/frame identity before preserving that route. The existing policy must s
 it. Unknown/replaced documents lose their lease, and a late proof cannot retire a replacement.
 Confirmed document navigation, policy retirement, failed status, unpair or wake-socket loss
 release it through existing lifecycle events;
-ordinary idle/reuse/close policy remains unchanged. Session storage retains attachment cleanup
+ordinary idle/reuse/close policy remains unchanged. A Gemini page asks for the same lease itself while it
+runs a send (`gemini_draw`, scope `gemini:<tab>`): the extension opens chats in a minimized window when no
+Gemini page is free, and a hidden page drops every real keystroke, so its @ menu never opened (live
+2026-12-17). `gemini_type_at` types over that lease's debugger session. Session storage retains attachment cleanup
 custody and cancellation, never activity authority. Chrome/user debugger cancellation is not
 retried until that activity scope ends. Browser tools cannot borrow these attachments.
 Lease changes never hold the worker's status pass: each debugger call gives up after 5 s (an attach
@@ -4929,18 +4932,27 @@ of appearance controls.
 ### Renderer and IPC
 
 The Windows composer dictation control uses `preload/index.ts`'s fixed
-`dictationSupported`, `startDictation`, `stopDictation`, `sendDictationAudio` and
+`dictationSupported`, `startDictation`, `setDictationKey`, `stopDictation`, `sendDictationAudio` and
 `onDictationEvent` methods. `main/dictation.ts` owns the session and sends validated
 `shared/dictation.ts` events (`status`, `partial`, `final`, `error`) to its originating `webContents`.
 
-The first choice is the on-device model (`main/dictation-local.ts`: Parakeet TDT 0.6b v3 int8 on
+With the person's own Google API key (`googleVoiceApiKey` in `secrets.ts`), Google's live speech model runs
+(`main/dictation-google.ts`): the window records, and its audio goes to Google over one WebSocket per
+recording, word for word (its SMART mode obeys spoken edits, which would rewrite a dictated prompt).
+Without a key, `dictation:start` answers `status: 'key'` and the window asks for one
+(`renderer/voice-key-dialog.ts`); `dictation:key` saves it only once Google accepts it. "Use without a
+key" is remembered in the window's localStorage and forgets a saved key; a right-click on the microphone
+opens the box again. A refused key opens it too; any other Google failure uses this PC's recognition for
+the next recording. No shared key ships: anyone could take it out of the app.
+
+Without a key the first choice is the on-device model (`main/dictation-local.ts`: Parakeet TDT 0.6b v3 int8 on
 sherpa-onnx, Windows x64, the model's European languages by system language). The first click
 downloads both, pinned by size and SHA-256, into `userData/voice`; nothing runs until all match.
 `dictation:start` then answers `capture: true`, the window records 16 kHz mono
 (`renderer/dictation-capture.ts`) and `main/dictation-worker.ts`, a utility process that ends after
 ten idle minutes, transcribes it, splitting at pauses (`dictation-segmenter.ts`). Audio crosses IPC in
-memory only; nothing is stored or sent off the computer. The session's permission handler allows the
-microphone only to the window whose on-device recording is running.
+memory only; nothing is stored, and only the Google engine sends it off the computer. The session's
+permission handler allows the microphone only to the window whose own recording is running.
 
 While the download runs, and wherever the model cannot run (including a worker that fails to load,
 for the rest of that run), a Windows PowerShell recognizer child is used. It dictates with

@@ -4225,5 +4225,13 @@
   "Voice recognition could not start. Click the microphone again to use Windows dictation.": "语音识别无法启动。再次点击麦克风以使用 Windows 听写。",
   "Gemini usage limit": "Gemini 使用限额",
   "until {0} (in {1})": "至 {0}({1} 后)",
-  "Hide until it resets": "隐藏直到重置"
+  "Hide until it resets": "隐藏直到重置",
+  "Better voice typing": "更好的语音输入",
+  "Get a free Google API key": "获取免费的 Google API 密钥",
+  "Copy the key and paste it here.": "复制密钥并粘贴到这里。",
+  "Your speech is sent to Google. With a free key, Google may use it to improve its products. Right-click the microphone to change this later.": "您的语音会发送给 Google。使用免费密钥时，Google 可能会用它来改进产品。以后要更改，请右键点击麦克风。",
+  "Use without a key": "不使用密钥",
+  "Google did not accept this key. Check that you copied all of it. A new key can take a minute to work.": "Google 未接受此密钥。请确认已完整复制。新密钥可能需要一分钟才能生效。",
+  "Could not reach Google. Check your internet connection and try again.": "无法连接到 Google。请检查网络连接后重试。",
+  "Google voice is not available right now. Click the microphone again to use the voice recognition on this PC.": "Google 语音识别暂时不可用。再次点击麦克风即可使用此电脑上的语音识别。"
 }

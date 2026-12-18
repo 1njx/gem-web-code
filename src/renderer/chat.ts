@@ -69,6 +69,7 @@ import { authoredTextOf, injectableAttachments, queuedFollowup, MAX_INPUT_IMAGES
 import type { InputArgs, InputEntry } from '../main/session/input.js';
 import type { DictationEvent } from '../shared/dictation.js';
 import { captureMicrophone } from './dictation-capture.js';
+import { initVoiceKeyDialog, voiceKeySkipped } from './voice-key-dialog.js';
 import { PROJECT_COLORS, type LocalProject, type ProjectColor } from '../shared/projects.js';
 import type { TaskProgress } from '../shared/task-progress.js';
 import type { RunningExecProcess } from '../shared/background-exec.js';
@@ -677,7 +678,7 @@ let skillPicker: ReturnType<typeof initSkills> | undefined;
 // transcription events into the currently owned composer draft, never into a submit action.
 type DictationBridge = {
   dictationSupported?: boolean;
-  startDictation?: () => Promise<unknown> | unknown;
+  startDictation?: (withoutKey: boolean) => Promise<unknown> | unknown;
   stopDictation?: () => Promise<unknown> | unknown;
   sendDictationAudio?: (samples: Float32Array) => void;
   onDictationEvent?: (listener: (event: DictationEvent) => void) => (() => void) | void;
@@ -689,7 +690,7 @@ type DictationSession = {
   rendered: string;
   committed: string;
   stopping: boolean;
-  /** This window records for the on-device model, whose finals are each a new utterance. */
+  /** This window records (Google's or the on-device model), and each final is a new utterance. */
   capture?: boolean;
 };
 const dictationBridge: DictationBridge = api;
@@ -705,6 +706,7 @@ let dictationStopGuard: number | null = null;
 // microphone button does, so the phrase in progress is kept and nothing is sent.
 let heldDictation: DictationSession | null = null;
 let releaseCapture: (() => void) | null = null;
+let askVoiceKey: (problem?: string) => void = () => undefined;
 
 function releaseMicrophone(): void {
   releaseCapture?.();
@@ -858,6 +860,7 @@ function onDictationEvent(event: DictationEvent): void {
     guardDictationStop();
     paintDictation();
     stopDictationBestEffort();
+    if (event.key) askVoiceKey(event.message);
   } else if (event.type === 'status') {
     const status = event.status?.toLowerCase() ?? '';
     if (['stopped', 'idle', 'ended', 'complete'].includes(status)) { completedDictation(session, 'Dictation stopped.'); return; }
@@ -915,9 +918,22 @@ async function toggleDictation(): Promise<void> {
   dictationNotice = 'Preparing microphone…';
   paintDictation();
   try {
-    const result = await dictationBridge.startDictation();
+    const result = await dictationBridge.startDictation(voiceKeySkipped());
     const error = dictationReplyError(result);
     if (error) throw new Error(error);
+    const data = (result as { data?: { status?: string; capture?: boolean } } | undefined)?.data;
+    if (data?.status === 'key') {
+      // Nothing records yet, so no `stopped` follows, even for a hold-to-talk already let go.
+      const here = dictation === session;
+      clearDictationStopGuard();
+      dictation = heldDictation = null;
+      dictationRetiring = false;
+      dictationPhase = 'idle';
+      dictationNotice = '';
+      paintDictation();
+      if (here) askVoiceKey();
+      return;
+    }
     if (dictation !== session && dictationRetiring) {
       // Cancelling during native startup may race process creation; reinforce stop.
       stopDictationBestEffort();
@@ -929,7 +945,6 @@ async function toggleDictation(): Promise<void> {
       dictationPhase = 'starting';
       dictationNotice = 'Preparing microphone…';
       paintDictation();
-      const data = (result as { data?: { capture?: boolean } } | undefined)?.data;
       if (data?.capture) await recordDictation(session);
     }
   } catch (error) {
@@ -944,7 +959,7 @@ async function toggleDictation(): Promise<void> {
   }
 }
 
-/** The on-device model hears nothing by itself: this window records and passes the audio to it. */
+/** Google's and the on-device model hear nothing by themselves: this window records and passes the audio on. */
 async function recordDictation(session: DictationSession): Promise<void> {
   session.capture = true;
   const release = await captureMicrophone(samples => dictationBridge.sendDictationAudio?.(samples));
@@ -958,7 +973,12 @@ async function recordDictation(session: DictationSession): Promise<void> {
 
 export function initComposerDictation(): void {
   paintDictation();
+  askVoiceKey = initVoiceKeyDialog(api, () => { void toggleDictation(); });
   $<HTMLButtonElement>('dictationButton').addEventListener('click', () => { void toggleDictation(); });
+  $<HTMLButtonElement>('dictationButton').addEventListener('contextmenu', event => {
+    event.preventDefault();
+    if (!dictation && !dictationRetiring) askVoiceKey();
+  });
   $('chatInput').addEventListener('input', () => { if (!writingDictation && dictation) retireDictation(); });
   // Letting go of Ctrl or Shift first leaves Space auto-repeating without them. Those presses would
   // type spaces, and as an edit drop the phrase the recognizer is still finishing.

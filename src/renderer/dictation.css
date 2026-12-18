@@ -61,3 +61,10 @@
 @media (prefers-reduced-motion: reduce) {
   .composer-dictation-button { transition: none; }
 }
+/* The Google API key box, opened from the microphone. */
+.voice-key-dialog { width: min(440px, calc(100vw - 40px)); }
+.voice-key-dialog ol { margin: 0 0 16px; padding-left: 20px; }
+.voice-key-dialog a { color: var(--accent); }
+.voice-key-dialog #voiceKeyInput { width: 100%; }
+.voice-key-dialog .muted { margin: 10px 0 0; font-size: calc(12px * var(--text-scale, 1)); }
+.voice-key-dialog .plugin-error { margin: 12px 0 0; }

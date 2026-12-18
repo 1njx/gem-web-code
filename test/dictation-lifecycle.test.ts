@@ -7,11 +7,22 @@ type Handler = (event: { sender: EventEmitter }, payload?: unknown) => Promise<u
 const mock = vi.hoisted(() => ({
   handlers: new Map<string, Handler>(),
   appOnce: vi.fn(),
-  spawn: vi.fn()
+  spawn: vi.fn(),
+  key: null as string | null,
+  check: vi.fn(async () => 'ok'),
+  google: vi.fn()
 }));
+vi.mock('../src/main/secrets.js', () => ({
+  cleanApiKey: (value: string) => value.trim(),
+  getSecret: async () => mock.key,
+  setSecret: async (_name: string, value: string) => { mock.key = value; },
+  clearSecret: async () => { mock.key = null; }
+}));
+vi.mock('../src/main/dictation-google.js', () => ({ checkGoogleKey: mock.check, openGoogleSession: mock.google }));
 
 vi.mock('electron', () => ({
   app: { once: mock.appOnce },
+  net: {},
   ipcMain: { handle: (channel: string, handler: Handler) => mock.handlers.set(channel, handler) }
 }));
 vi.mock('node:child_process', async importOriginal => ({
@@ -43,6 +54,8 @@ beforeEach(() => {
   mock.handlers.clear();
   mock.appOnce.mockReset();
   mock.spawn.mockReset();
+  mock.google.mockReset();
+  mock.key = null;
   Object.defineProperty(process, 'platform', { ...platformDescriptor, value: 'win32' });
 });
 afterEach(() => {
@@ -50,10 +63,58 @@ afterEach(() => {
   Object.defineProperty(process, 'platform', platformDescriptor);
 });
 
+describe("dictation with the person's own Google key", () => {
+  const start = (sender: EventEmitter, withoutKey = false) => mock.handlers.get('dictation:start')!({ sender }, withoutKey);
+
+  it('asks for a key first, and runs Windows dictation for someone who chose to go without', async () => {
+    const { sender } = startTestSession();
+    expect(await start(sender)).toEqual({ ok: true, data: { status: 'key' } });
+    expect(mock.spawn).not.toHaveBeenCalled();
+    await start(sender, true);
+    expect(mock.spawn).toHaveBeenCalledOnce();
+  });
+
+  it('saves only a key Google accepts, and forgets it when asked', async () => {
+    const { sender } = startTestSession();
+    const save = (value: string, from = sender) => mock.handlers.get('dictation:key')!({ sender: from }, value);
+    mock.check.mockResolvedValueOnce('refused');
+    expect(await save('wrong')).toMatchObject({ ok: false, error: expect.stringContaining('did not accept') });
+    mock.check.mockResolvedValueOnce('unreachable');
+    expect(await save('offline')).toMatchObject({ ok: false, error: expect.stringContaining('Could not reach Google') });
+    expect(await save('good', new EventEmitter() as never)).toMatchObject({ ok: false });
+    expect(mock.key).toBeNull();
+    expect(await save(' good ')).toEqual({ ok: true, data: undefined });
+    expect(mock.key).toBe('good');
+    await save('');
+    expect(mock.key).toBeNull();
+  });
+
+  it("records for Google, asks for another key when it is refused, and uses this PC's voice once when Google is down", async () => {
+    const { sender } = startTestSession();
+    mock.key = 'good';
+    let reply!: (message: object) => void;
+    mock.google.mockImplementation((_key: string, hear: typeof reply) => { reply = hear; return { audio: vi.fn(), stop: vi.fn(), close: vi.fn() }; });
+    const events = () => sender.send.mock.calls.map(call => call[1]);
+    expect(await start(sender)).toEqual({ ok: true, data: { status: 'starting', capture: true } });
+    expect(mock.google.mock.calls[0]![0]).toBe('good');
+    reply({ type: 'final', text: 'Hello.' });
+    reply({ type: 'failed', badKey: true });
+    expect(events()).toEqual([{ type: 'final', text: 'Hello.' },
+      { type: 'error', key: true, message: expect.stringContaining('did not accept') }, { type: 'status', status: 'stopped' }]);
+    await start(sender);
+    reply({ type: 'failed', badKey: false });
+    expect(events().at(-2)).toEqual({ type: 'error', message: expect.stringContaining('not available right now') });
+    expect(mock.spawn).not.toHaveBeenCalled();
+    await start(sender);
+    expect(mock.google).toHaveBeenCalledTimes(2);
+    expect(mock.spawn).toHaveBeenCalledOnce();
+  });
+});
+
 describe('Windows dictation child lifetime', () => {
   it('kills an active recognizer synchronously on before-quit', async () => {
     const { sender, child, quit } = startTestSession();
-    expect(await mock.handlers.get('dictation:start')!({ sender })).toMatchObject({ ok: true });
+    expect(await mock.handlers.get('dictation:start')!({ sender }, true)).toMatchObject({ ok: true });
     expect(child.kill).not.toHaveBeenCalled();
 
     quit();
@@ -64,7 +125,7 @@ describe('Windows dictation child lifetime', () => {
   it('cancels a user Stop grace timer and kills immediately if quit follows it', async () => {
     vi.useFakeTimers();
     const { sender, child, quit } = startTestSession();
-    await mock.handlers.get('dictation:start')!({ sender });
+    await mock.handlers.get('dictation:start')!({ sender }, true);
     expect(await mock.handlers.get('dictation:stop')!({ sender })).toMatchObject({ ok: true });
     expect(child.kill).not.toHaveBeenCalled();
     quit();
@@ -75,7 +136,7 @@ describe('Windows dictation child lifetime', () => {
 
   it('passes the actual app PID to PowerShell and monitors it during recognition', async () => {
     const { sender } = startTestSession();
-    await mock.handlers.get('dictation:start')!({ sender });
+    await mock.handlers.get('dictation:start')!({ sender }, true);
     const [command, args] = mock.spawn.mock.calls[0] as [string, string[]];
     expect(command).toBe('powershell.exe');
     const encoded = args[args.indexOf('-EncodedCommand') + 1];
@@ -89,7 +150,7 @@ describe('Windows dictation child lifetime', () => {
   it('asks the recognizer to finish its last phrase before it is stopped', async () => {
     vi.useFakeTimers();
     const { sender, child } = startTestSession();
-    await mock.handlers.get('dictation:start')!({ sender });
+    await mock.handlers.get('dictation:start')!({ sender }, true);
     const stopFile = scriptOf(mock.spawn.mock.calls[0]!).match(/\$cosStopFile = '([^']+)'/)?.[1];
     expect(stopFile).toBeTypeOf('string');
     expect(fs.existsSync(stopFile!)).toBe(false);
@@ -106,7 +167,7 @@ describe('Windows dictation child lifetime', () => {
 
   it("dictates with Windows' online speech engine and falls back to System.Speech only when it cannot run", async () => {
     const { sender } = startTestSession();
-    await mock.handlers.get('dictation:start')!({ sender });
+    await mock.handlers.get('dictation:start')!({ sender }, true);
     const script = scriptOf(mock.spawn.mock.calls[0]!);
     // Windows PowerShell cannot subscribe to WinRT events, so the engine runs in C# compiled at start
     // against the system's own metadata (no SDK), with the recognizer's default dictation topic.

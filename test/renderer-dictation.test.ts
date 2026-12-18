@@ -12,6 +12,7 @@ const start = vi.fn(async () => ({ ok: true as const, data: { status: 'starting'
 const stop = vi.fn(async () => ({ ok: true as const, data: undefined }));
 const unsubscribe = vi.fn();
 const sendAudio = vi.fn();
+const setKey = vi.fn(async (_value: string): Promise<{ ok: true; data: undefined } | { ok: false; error: string }> => ({ ok: true, data: undefined }));
 const microphone = vi.hoisted(() => ({ release: vi.fn(), feed: (() => undefined) as (samples: Float32Array) => void }));
 vi.mock('../src/renderer/dictation-capture.js', () => ({
   captureMicrophone: async (onAudio: (samples: Float32Array) => void) => { microphone.feed = onAudio; return microphone.release; }
@@ -25,9 +26,16 @@ beforeAll(async () => {
     <form id="composer"><textarea id="chatInput"></textarea>
       <button id="dictationButton" type="button" disabled aria-pressed="false"></button>
       <p id="dictationStatus" role="status" hidden></p></form>
+    <dialog id="voiceKeyDialog"><form id="voiceKeyForm"><input id="voiceKeyInput"><p id="voiceKeyError" hidden></p>
+      <button id="voiceKeySkip" type="button"></button><button id="voiceKeySave" type="submit"></button></form></dialog>
   </body></html>`, { url: 'https://local.test/' });
+  // jsdom has no modal dialogs.
+  Object.assign(dom.window.HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true; },
+    close(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new dom.window.Event('close')); }
+  });
   dom.window.HTMLCanvasElement.prototype.getContext = (() => null) as typeof dom.window.HTMLCanvasElement.prototype.getContext;
-  const api = { dictationSupported: true, startDictation: start, stopDictation: stop, sendDictationAudio: sendAudio,
+  const api = { dictationSupported: true, startDictation: start, stopDictation: stop, sendDictationAudio: sendAudio, setDictationKey: setKey,
     onDictationEvent: (listener: (event: DictationEvent) => void) => { emit = listener; return unsubscribe; } };
   Object.defineProperty(dom.window, 'api', { value: api });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document,
@@ -274,6 +282,68 @@ describe('renderer microphone draft ownership', () => {
     }
     await repaintIdle();
     expect(button.title).toBe('Start dictation (hold Ctrl+Shift+Space)');
+  });
+
+  describe('the Google key box', () => {
+    const $ = <T extends HTMLElement>(id: string) => dom.window.document.getElementById(id) as T;
+    const dialog = () => $<HTMLDialogElement>('voiceKeyDialog');
+    const submit = async (key: string) => {
+      $<HTMLInputElement>('voiceKeyInput').value = key;
+      $('voiceKeyForm').dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+      for (let i = 0; i < 6; i++) await flush();
+    };
+    const needsKey = () => start.mockResolvedValueOnce({ ok: true as const, data: { status: 'key' } });
+
+    it('opens on the first click, keeps a refused key open to fix, then starts dictation with the saved one', async () => {
+      needsKey();
+      button.click(); await flush(); await flush();
+      expect(dialog().open).toBe(true);
+      expect(button.getAttribute('data-state')).toBe('idle');
+      expect(button.disabled).toBe(false);
+      setKey.mockResolvedValueOnce({ ok: false, error: 'Google did not accept this key.' });
+      await submit('wrong');
+      expect(dialog().open).toBe(true);
+      expect($('voiceKeyError').textContent).toBe('Google did not accept this key.');
+      const starts = start.mock.calls.length;
+      await submit('good');
+      expect(setKey).toHaveBeenLastCalledWith('good');
+      expect(dialog().open).toBe(false);
+      expect($<HTMLInputElement>('voiceKeyInput').value).toBe('');
+      expect(start).toHaveBeenCalledTimes(starts + 1);
+      emit({ type: 'status', status: 'stopped' });
+    });
+
+    it('opens again when Google later refuses the saved key', async () => {
+      button.click(); await flush();
+      emit({ type: 'error', key: true, message: 'Google did not accept this key.' });
+      expect(dialog().open).toBe(true);
+      expect($('voiceKeyError').hidden).toBe(false);
+      dialog().close();
+      emit({ type: 'status', status: 'stopped' });
+    });
+
+    it('never asks again after "Use without a key", but opens on a right-click', async () => {
+      needsKey();
+      button.click(); await flush(); await flush();
+      $('voiceKeySkip').click();
+      for (let i = 0; i < 6; i++) await flush();
+      expect(setKey).toHaveBeenLastCalledWith('');
+      expect(start).toHaveBeenLastCalledWith(true);
+      emit({ type: 'status', status: 'stopped' });
+      expect(dialog().open).toBe(false);
+      button.dispatchEvent(new dom.window.Event('contextmenu', { cancelable: true }));
+      expect(dialog().open).toBe(true);
+      dialog().close();
+    });
+
+    it('does not stay stuck when a held press is let go before the box opens', async () => {
+      needsKey();
+      holdKey('keydown'); holdKey('keyup');
+      for (let i = 0; i < 4; i++) await flush();
+      expect(dialog().open).toBe(true);
+      expect(button.disabled).toBe(false);
+      dialog().close();
+    });
   });
 
   it('unsubscribes on page unload without sending a message', () => {

@@ -1,16 +1,17 @@
 /**
- * Opt-in speech-to-text for Windows. The on-device model in `dictation-local.ts` runs when it can; the
- * window records for it and sends the audio here. Until it is downloaded, and where it cannot run,
+ * Opt-in speech-to-text for Windows. With the person's own Google API key, Google's speech model runs
+ * (`dictation-google.ts`); without one, the on-device model in `dictation-local.ts` when it can. The
+ * window records for both and sends the audio here. Until the model is downloaded, and where it cannot run,
  * Windows' own dictation engine is used (Windows.Media.SpeechRecognition, which Windows runs online
  * when the person's "Online speech recognition" setting is on), else the offline System.Speech
- * recognizer. CoS saves no audio and sends none anywhere; only recognized text reaches our renderer.
+ * recognizer. CoS saves no audio and sends it nowhere but to Google, only with that key.
  *
  * The Windows process is spawned only when the user clicks the microphone. The child
  * event loop never reads stdin (a synchronous Windows Console reader can block
  * recognition events). It watches the owning app PID so a crash or forced quit
  * cannot leave the microphone listening; only an explicit Stop allows grace.
  */
-import { app, ipcMain, type BrowserWindow, type WebContents } from 'electron';
+import { app, ipcMain, net, type BrowserWindow, type WebContents } from 'electron';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -21,7 +22,9 @@ import { parseDictationEvent } from '../shared/dictation.js';
 import {
   disposeLocalDictation, downloadLocalDictation, localDictationState, openLocalSession, type LocalSession
 } from './dictation-local.js';
+import { checkGoogleKey, openGoogleSession, type GoogleReply } from './dictation-google.js';
 import { logWarn } from './logger.js';
+import { clearSecret, cleanApiKey, getSecret, setSecret } from './secrets.js';
 
 const SCRIPT = [
   "$ErrorActionPreference='Stop'",
@@ -211,8 +214,10 @@ const STOP_GRACE_MS = 4_000;
 const LOCAL_STOP_GRACE_MS = 15_000;
 
 let recording: WebContents | null = null;
-/** The window that may open the microphone now: only while its own on-device recording runs. */
+/** The window that may open the microphone now: only while its own recording runs. */
 export function dictationMicrophoneOwner(): WebContents | null { return recording; }
+
+const KEY_REFUSED = 'Google did not accept this key. Check that you copied all of it. A new key can take a minute to work.';
 
 /** Separate registration to keep the main IPC allowlist fixed and narrow. */
 export function registerDictationIpc(getWindow: () => BrowserWindow | null): void {
@@ -220,6 +225,9 @@ export function registerDictationIpc(getWindow: () => BrowserWindow | null): voi
   let local: LocalRecording | null = null;
   /** Shown beside a Windows recording while the better model is fetched. */
   let download: number | 'failed' | null = null;
+
+  /** Google failed on the last recording, so the next one uses this PC's own voice recognition. */
+  let skipGoogle = false;
 
   const send = (row: OwnedProcess, event: DictationEvent): void => {
     const window = getWindow();
@@ -230,7 +238,11 @@ export function registerDictationIpc(getWindow: () => BrowserWindow | null): voi
       row.owner.send('dictation:event', download === null ? event : { ...event, download });
     } else row.owner.send('dictation:event', event);
   };
-  const startLocal = (owner: WebContents): void => {
+  const ownWindow = (sender: WebContents): boolean => {
+    const window = getWindow();
+    return !!window && !window.isDestroyed() && sender === window.webContents;
+  };
+  const startCapture = (owner: WebContents, open: (reply: (message: GoogleReply | { type: 'failed' }) => void) => LocalSession): void => {
     const deliver = (value: DictationEvent | null): void => {
       const window = getWindow();
       if (value && window && !window.isDestroyed() && window.webContents === owner && !owner.isDestroyed())
@@ -244,11 +256,15 @@ export function registerDictationIpc(getWindow: () => BrowserWindow | null): voi
       recording = null;
       deliver({ type: 'status', status: 'stopped' });
     };
-    const row: LocalRecording = { owner, end, stopTimeout: null, session: openLocalSession(message => {
+    const row: LocalRecording = { owner, end, stopTimeout: null, session: open(message => {
       if (local !== row) return;
       if (message.type === 'stopped') end();
       else if (message.type === 'failed') {
-        deliver({ type: 'error', message: 'Voice recognition could not start. Click the microphone again to use Windows dictation.' });
+        const google = 'badKey' in message;
+        if (google && !message.badKey) skipGoogle = true;
+        deliver(google && message.badKey ? { type: 'error', message: KEY_REFUSED, key: true } : { type: 'error', message: google
+          ? 'Google voice is not available right now. Click the microphone again to use the voice recognition on this PC.'
+          : 'Voice recognition could not start. Click the microphone again to use Windows dictation.' });
         end();
       } else deliver(parseDictationEvent(JSON.stringify({ type: message.type, text: message.text })));
     }) };
@@ -285,17 +301,44 @@ export function registerDictationIpc(getWindow: () => BrowserWindow | null): voi
     active.child.kill();
     fs.rmSync(active.stopFile, { force: true });
   });
-  ipcMain.handle('dictation:start', async event => {
-    const window = getWindow();
-    if (!window || window.isDestroyed() || event.sender !== window.webContents)
+  /** Saves the person's Google key once Google accepts it; an empty one forgets it. It is never read back out. */
+  ipcMain.handle('dictation:key', async (event, value: unknown) => {
+    if (!ownWindow(event.sender) || typeof value !== 'string' || value.length > 500)
+      return { ok: false as const, error: KEY_REFUSED };
+    const key = cleanApiKey(value);
+    try {
+      // Declining a key works without secure storage too: there is nothing to forget then.
+      if (!key) { if (await getSecret('googleVoiceApiKey')) await clearSecret('googleVoiceApiKey'); }
+      else {
+        const answer = await checkGoogleKey(key, (url, init) => net.fetch(url as string, init));
+        if (answer !== 'ok') return { ok: false as const, error: answer === 'refused' ? KEY_REFUSED
+          : 'Could not reach Google. Check your internet connection and try again.' };
+        await setSecret('googleVoiceApiKey', key);
+        skipGoogle = false;
+      }
+    } catch (error) { return { ok: false as const, error: (error as Error).message }; }
+    return { ok: true as const, data: undefined };
+  });
+  // `withoutKey`: the person chose to dictate without a Google key, so they are not asked for one.
+  ipcMain.handle('dictation:start', async (event, withoutKey?: unknown) => {
+    if (!ownWindow(event.sender))
       return { ok: false as const, error: 'Dictation can only start from the CoS window' };
     if (process.platform !== 'win32')
       return { ok: false as const, error: 'Microphone dictation currently requires Windows' };
     if (active || local)
       return { ok: false as const, error: 'Dictation is already running' };
+    const key = await getSecret('googleVoiceApiKey');
+    if (!key && withoutKey !== true) return { ok: true as const, data: { status: 'key' as const } };
+    // Another start may have passed the check above while the key was read.
+    if (active || local) return { ok: false as const, error: 'Dictation is already running' };
+    if (key && !skipGoogle) {
+      startCapture(event.sender, reply => openGoogleSession(key, reply));
+      return { ok: true as const, data: { status: 'starting' as const, capture: true } };
+    }
+    skipGoogle = false;
     const voice = localDictationState();
     if (voice === 'ready') {
-      try { startLocal(event.sender); } catch {
+      try { startCapture(event.sender, openLocalSession); } catch {
         return { ok: false as const, error: 'Voice recognition could not start. Click the microphone again to use Windows dictation.' };
       }
       return { ok: true as const, data: { status: 'starting' as const, capture: true } };
@@ -355,9 +398,7 @@ export function registerDictationIpc(getWindow: () => BrowserWindow | null): voi
     return { ok: true as const, data: { status: 'starting' as const } };
   });
   ipcMain.handle('dictation:stop', async event => {
-    const window = getWindow();
-    if (!window || window.isDestroyed() || event.sender !== window.webContents)
-      return { ok: false as const, error: 'Dictation is not owned by this window' };
+    if (!ownWindow(event.sender)) return { ok: false as const, error: 'Dictation is not owned by this window' };
     if (active) stop(active);
     if (local && !local.stopTimeout) {
       recording = null;

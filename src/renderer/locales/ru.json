@@ -4483,5 +4483,13 @@
   "Voice recognition could not start. Click the microphone again to use Windows dictation.": "Не удалось запустить распознавание речи. Нажмите на микрофон ещё раз, чтобы использовать диктовку Windows.",
   "Gemini usage limit": "Лимит использования Gemini",
   "until {0} (in {1})": "до {0} (через {1})",
-  "Hide until it resets": "Скрыть до сброса"
+  "Hide until it resets": "Скрыть до сброса",
+  "Better voice typing": "Улучшенный голосовой ввод",
+  "Get a free Google API key": "Получить бесплатный ключ API Google",
+  "Copy the key and paste it here.": "Скопируйте ключ и вставьте его сюда.",
+  "Your speech is sent to Google. With a free key, Google may use it to improve its products. Right-click the microphone to change this later.": "Ваша речь отправляется в Google. При бесплатном ключе Google может использовать её для улучшения своих продуктов. Чтобы изменить это позже, щёлкните микрофон правой кнопкой мыши.",
+  "Use without a key": "Использовать без ключа",
+  "Google did not accept this key. Check that you copied all of it. A new key can take a minute to work.": "Google не принял этот ключ. Проверьте, что вы скопировали его полностью. Новый ключ может заработать через минуту.",
+  "Could not reach Google. Check your internet connection and try again.": "Не удалось связаться с Google. Проверьте подключение к интернету и повторите попытку.",
+  "Google voice is not available right now. Click the microphone again to use the voice recognition on this PC.": "Распознавание речи Google сейчас недоступно. Щёлкните микрофон ещё раз, чтобы использовать распознавание речи на этом ПК."
 }

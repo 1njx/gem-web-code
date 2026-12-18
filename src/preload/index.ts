@@ -119,9 +119,11 @@ export interface SessionDetail {
 const api = {
   /** System.Speech is available only through Windows PowerShell. */
   dictationSupported: process.platform === 'win32',
-  /** Start microphone access only on explicit user action; audio never leaves this computer. */
-  startDictation: () => call<{ status: 'starting'; capture?: boolean }>('dictation:start'),
-  /** One chunk of the recording for the on-device model, when start asked for it. */
+  /** Start microphone access only on explicit user action. `status: 'key'` asks for a Google API key first, unless `withoutKey`. */
+  startDictation: (withoutKey: boolean) => call<{ status: 'starting' | 'key'; capture?: boolean }>('dictation:start', withoutKey),
+  /** Checks and saves the person's own Google API key for dictation; empty forgets it. */
+  setDictationKey: (value: string) => call<void>('dictation:key', value),
+  /** One chunk of the recording, when start asked for it. */
   sendDictationAudio: (samples: Float32Array): void => { void call<void>('dictation:audio', samples); },
   stopDictation: () => call<void>('dictation:stop'),
   onDictationEvent: (listener: (event: DictationEvent) => void): (() => void) => {

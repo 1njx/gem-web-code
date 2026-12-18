@@ -4225,5 +4225,13 @@
   "Voice recognition could not start. Click the microphone again to use Windows dictation.": "음성 인식을 시작하지 못했습니다. 마이크를 다시 클릭하면 Windows 받아쓰기를 사용합니다.",
   "Gemini usage limit": "Gemini 사용 한도",
   "until {0} (in {1})": "{0}까지({1} 후)",
-  "Hide until it resets": "재설정될 때까지 숨기기"
+  "Hide until it resets": "재설정될 때까지 숨기기",
+  "Better voice typing": "더 정확한 음성 입력",
+  "Get a free Google API key": "무료 Google API 키 받기",
+  "Copy the key and paste it here.": "키를 복사해 여기에 붙여넣으세요.",
+  "Your speech is sent to Google. With a free key, Google may use it to improve its products. Right-click the microphone to change this later.": "음성은 Google로 전송됩니다. 무료 키를 사용하면 Google이 제품 개선에 사용할 수 있습니다. 나중에 변경하려면 마이크를 마우스 오른쪽 버튼으로 클릭하세요.",
+  "Use without a key": "키 없이 사용",
+  "Google did not accept this key. Check that you copied all of it. A new key can take a minute to work.": "Google이 이 키를 수락하지 않았습니다. 전체를 복사했는지 확인하세요. 새 키는 작동하기까지 1분 정도 걸릴 수 있습니다.",
+  "Could not reach Google. Check your internet connection and try again.": "Google에 연결할 수 없습니다. 인터넷 연결을 확인하고 다시 시도하세요.",
+  "Google voice is not available right now. Click the microphone again to use the voice recognition on this PC.": "지금은 Google 음성 인식을 사용할 수 없습니다. 마이크를 다시 클릭하면 이 PC의 음성 인식을 사용합니다."
 }

@@ -4397,5 +4397,13 @@
   "Voice recognition could not start. Click the microphone again to use Windows dictation.": "El reconocimiento de voz no pudo iniciarse. Vuelve a hacer clic en el micrófono para usar el dictado de Windows.",
   "Gemini usage limit": "Límite de uso de Gemini",
   "until {0} (in {1})": "hasta las {0} (en {1})",
-  "Hide until it resets": "Ocultar hasta que se restablezca"
+  "Hide until it resets": "Ocultar hasta que se restablezca",
+  "Better voice typing": "Mejor dictado por voz",
+  "Get a free Google API key": "Obtén una clave de API de Google gratis",
+  "Copy the key and paste it here.": "Copia la clave y pégala aquí.",
+  "Your speech is sent to Google. With a free key, Google may use it to improve its products. Right-click the microphone to change this later.": "Tu voz se envía a Google. Con una clave gratuita, Google puede usarla para mejorar sus productos. Haz clic derecho en el micrófono para cambiarlo más adelante.",
+  "Use without a key": "Usar sin clave",
+  "Google did not accept this key. Check that you copied all of it. A new key can take a minute to work.": "Google no aceptó esta clave. Comprueba que la copiaste completa. Una clave nueva puede tardar un minuto en funcionar.",
+  "Could not reach Google. Check your internet connection and try again.": "No se pudo contactar con Google. Comprueba tu conexión a internet e inténtalo de nuevo.",
+  "Google voice is not available right now. Click the microphone again to use the voice recognition on this PC.": "La voz de Google no está disponible ahora. Haz clic de nuevo en el micrófono para usar el reconocimiento de voz de este PC."
 }

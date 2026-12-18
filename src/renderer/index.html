@@ -2016,6 +2016,19 @@
       </header>
       <div class="shortcuts-list" id="shortcutsList"></div>
     </dialog>
+    <dialog class="plugin-dialog voice-key-dialog" id="voiceKeyDialog" aria-labelledby="voiceKeyTitle">
+      <div class="plugin-dialog-head"><h2 id="voiceKeyTitle">Better voice typing</h2></div>
+      <form id="voiceKeyForm" class="plugin-dialog-body" novalidate>
+        <ol>
+          <li><a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free Google API key</a></li>
+          <li>Copy the key and paste it here.</li>
+        </ol>
+        <input id="voiceKeyInput" type="password" maxlength="500" autocomplete="off" spellcheck="false" aria-labelledby="voiceKeyTitle" aria-describedby="voiceKeyNote voiceKeyError" />
+        <p class="muted" id="voiceKeyNote">Your speech is sent to Google. With a free key, Google may use it to improve its products. Right-click the microphone to change this later.</p>
+        <p id="voiceKeyError" class="plugin-error" role="alert" hidden></p>
+        <div class="pet-delete-actions"><button class="btn" id="voiceKeySkip" type="button">Use without a key</button><button class="btn btn-solid" id="voiceKeySave" type="submit">Save</button></div>
+      </form>
+    </dialog>
     <dialog class="plugin-dialog backup-dialog" id="exportSettingsDialog" aria-labelledby="exportSettingsTitle">
       <div class="plugin-dialog-head"><h2 id="exportSettingsTitle">Export settings</h2><button class="btn" id="exportSettingsClose" type="button">Close</button></div>
       <form id="exportSettingsForm" class="plugin-dialog-body">
