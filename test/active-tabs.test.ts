@@ -51,6 +51,17 @@ describe('active ChatGPT rendering leases', () => {
     expect([...attached]).toEqual([]);
   });
 
+  it('draws a Gemini tab while the app works in it, beside the ChatGPT ones', async () => {
+    const { control, tabs, attached } = setup();
+    const gemini = { id: 3, url: 'https://gemini.google.com/app/4d73a7e9ded0e8ea' };
+    tabs.set(3, gemini);
+    await control.set('policy', [A]);
+    await control.set('gemini:3', [gemini]);
+    expect([control.attached(1), control.attached(2), control.attached(3)]).toEqual([true, false, true]);
+    await control.set('gemini:3', []);
+    expect([...attached]).toEqual([1]);
+  });
+
   it('rejects personal sites and tabs with pending navigation', async () => {
     const { control, chrome } = setup();
     await control.set('policy', [{ id: 3, url: 'https://example.com/' }, { ...A, pendingUrl: B.url }]);

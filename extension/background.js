@@ -4681,12 +4681,14 @@ const HANDLERS = {
    * One trusted "@" keystroke into the sender's own Gemini composer, so Gemini opens its connector
    * menu (it ignores synthetic keys until the page has seen a real one). Only the companion's own
    * Gemini content script can ask, only for its own tab, and only this one character is typed.
+   * Over the tab's rendering lease (gemini_draw) when it has one: a tab takes one debugger at a time.
    */
   async gemini_type_at(message, sender) {
     const tabId = geminiSender(sender);
     if (tabId === null) return { ok: false };
     const target = { tabId };
-    try { await chrome.debugger.attach(target, '1.3'); }
+    const leased = activeTabs?.attached(tabId) === true;
+    try { if (!leased) await chrome.debugger.attach(target, '1.3'); }
     catch { return { ok: false, error: 'debugger-busy' }; }
     try {
       // "@" and at most one word after it (a filter for Gemini's @ menu), never anything else.
@@ -4698,7 +4700,18 @@ const HANDLERS = {
       }
       return { ok: true };
     } catch { return { ok: false }; }
-    finally { await chrome.debugger.detach(target).catch(() => undefined); }
+    finally { if (!leased) await chrome.debugger.detach(target).catch(() => undefined); }
+  },
+  /**
+   * While a Gemini page works (`on`), it counts as shown and focused wherever its window is. A page in a
+   * minimized window dropped every real keystroke, so no app was ever mentioned (live 2026-12-17).
+   */
+  async gemini_draw(message, sender) {
+    const tabId = geminiSender(sender);
+    if (tabId === null || !activeTabs) return { ok: false };
+    const tab = message.on === true ? await chrome.tabs.get(tabId).catch(() => null) : null;
+    await renderingLeases(() => activeTabs.set(`gemini:${tabId}`, tab ? [tab] : []));
+    return { ok: true };
   },
   /**
    * Keeps time for a hidden Gemini page (gemini-dom.js sleep): Chrome runs a hidden tab's timers at

@@ -2339,6 +2339,34 @@ describe('active agent tab discard protection', () => {
     expect(worker.windowsUpdate).not.toHaveBeenCalled();
   });
 
+  it('draws a Gemini tab in a minimized window while it works, and types over that same debugger session', async () => {
+    const attached = new Set<number>();
+    const debuggerApi = {
+      attach: vi.fn(async ({ tabId }: { tabId: number }) => { if (attached.has(tabId)) throw new Error('Already attached'); attached.add(tabId); }),
+      detach: vi.fn(async ({ tabId }: { tabId: number }) => { attached.delete(tabId); }),
+      getTargets: vi.fn(async () => []), sendCommand: vi.fn(async () => ({})),
+      onDetach: { addListener: () => undefined }, onEvent: { addListener: () => undefined }
+    };
+    const url = 'https://gemini.google.com/app/4d73a7e9ded0e8ea';
+    const worker = loadWorker({ local: new FakeStorageArea(paired), session: new FakeStorageArea(), debuggerApi,
+      fetch: vi.fn(async () => response(200, { ok: true })), tabsGet: async () => ({ id: 12, windowId: 7, url, status: 'complete', active: true }) });
+    const from = { tab: { id: 12 }, url };
+    expect(await worker.sendFrom({ type: 'gemini_draw', on: true }, from)).toEqual({ ok: true });
+    expect(debuggerApi.sendCommand).toHaveBeenCalledWith({ tabId: 12 }, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+    expect(await worker.sendFrom({ type: 'gemini_type_at', text: '@Chat' }, from)).toEqual({ ok: true });
+    const keys = (debuggerApi.sendCommand.mock.calls as unknown as Array<[unknown, string, { type: string; key: string }]>)
+      .filter(call => call[1] === 'Input.dispatchKeyEvent' && call[2].type === 'keyDown').map(call => call[2].key);
+    expect(keys.join('')).toBe('@Chat');
+    // Typing must not end the lease: the page would be hidden again before its menu opened.
+    expect([...attached]).toEqual([12]);
+    await worker.sendFrom({ type: 'gemini_draw', on: false }, from);
+    expect([...attached]).toEqual([]);
+    // Without a lease it types over a session of its own.
+    expect(await worker.sendFrom({ type: 'gemini_type_at', text: '@' }, from)).toEqual({ ok: true });
+    expect([...attached]).toEqual([]);
+    expect(await worker.sendFrom({ type: 'gemini_draw', on: true }, { tab: { id: 13 }, url: 'https://example.com/' })).toEqual({ ok: false });
+  });
+
   it('keeps a Gemini tab from being discarded while it runs a command, and tells the app what focusing did', async () => {
     const posted: Array<[string, Record<string, unknown>]> = [];
     const worker = loadWorker({

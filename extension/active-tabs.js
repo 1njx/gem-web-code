@@ -12,7 +12,7 @@ export function createActiveTabs(chrome) {
   const scopes = new Map(), states = new Map(), retiring = new Set(), cancelled = new Map();
   let syncing = null, again = false;
   const valid = tab => Number.isInteger(tab?.id) && tab.id > 0 && typeof tab.url === 'string' &&
-    tab.url.length <= 4096 && /^https:\/\/(chatgpt\.com|chat\.openai\.com)\//.test(tab.url) && !tab.pendingUrl;
+    tab.url.length <= 4096 && /^https:\/\/(chatgpt\.com|chat\.openai\.com|gemini\.google\.com)\//.test(tab.url) && !tab.pendingUrl;
   const save = () => chrome.storage.session.set({ [KEY]: [...states.values(), ...retiring]
     .filter(s => s.attached || s.failed).map(s => ({ id: s.id, url: s.url, attached: s.attached, failed: s.failed === true })) });
   const loaded = (async () => {
@@ -108,6 +108,8 @@ export function createActiveTabs(chrome) {
       else scopes.delete(scope);
       return project();
     },
+    /** Whether this module's own debugger session is on the tab now. */
+    attached(id) { return states.get(id)?.attached === true; },
     owns(id) { return states.has(id) || [...retiring].some(s => s.id === id); },
     revoke() { scopes.clear(); return project(); },
     navigation(id, tab = null) {

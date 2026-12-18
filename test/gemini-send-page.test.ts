@@ -46,7 +46,7 @@ it('waits on /app for a composer drawn late, then fills it and asks the app befo
 });
 
 /** One authorized new-chat send that Gemini answers with `answerHtml` (inside its model-response); returns what was reported. */
-async function sendAnswered(answerHtml: string, { appAwayOnce = false } = {}) {
+async function sendAnswered(answerHtml: string, { appAwayOnce = false, hidden = false, log = [] as string[] } = {}) {
   dom = new JSDOM(`<a aria-label="Google Account: Pat (pat@example.com)" href="#"></a>
     <infinite-scroller data-test-id="chat-history-container"></infinite-scroller>
     <rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea><button aria-label="Send message">send</button>`,
@@ -55,6 +55,7 @@ async function sendAnswered(answerHtml: string, { appAwayOnce = false } = {}) {
   const doc = window.document;
   doc.documentElement.lang = 'en';
   Object.defineProperty(window.HTMLElement.prototype, 'getClientRects', { value() { return [{ width: 10, height: 10 }]; } });
+  if (hidden) Object.defineProperty(window.Document.prototype, 'visibilityState', { configurable: true, get: () => hidden ? 'hidden' : 'visible' });
   // Gemini takes the message, draws the answer and drops Stop, but leaves aria-busy on (as live in a covered tab).
   doc.querySelector('button[aria-label="Send message"]')!.addEventListener('click', () => {
     doc.querySelector('.ql-editor')!.textContent = '';
@@ -67,6 +68,8 @@ async function sendAnswered(answerHtml: string, { appAwayOnce = false } = {}) {
     if (payload.type === 'gemini_result') results.push(payload);
     const commands = payload.type === 'gemini_state' && !handed ? [{ id: 'send-1', kind: 'send', prompt: 'hi', conversationId: null, connector: null }] : [];
     if (commands.length) handed = true;
+    if (payload.type === 'gemini_draw') { log.push(`draw:${payload.on}`); hidden = hidden && !payload.on; }
+    if (payload.type === 'gemini_result') log.push(`${payload.stage}${hidden ? ' (hidden)' : ''}`);
     const away = appAwayOnce && payload.type === 'gemini_result' && payload.stage === 'sending' && results.filter(r => r.stage === 'sending').length === 1;
     setTimeout(() => reply(away ? { ok: false, unreachable: true } : payload.type === 'gemini_result' && payload.stage === 'sending' ? { ok: true, authorized: true } : { ok: true, commands }), 0);
   } } };
@@ -98,6 +101,13 @@ it('takes an answer that only talks about limits as an answer', async () => {
   const results = await sendAnswered('<message-content><div class="markdown"><p>The free plan has a daily limit on 2.5 Pro.</p></div></message-content>');
   expect(results.map(r => r.stage)).toEqual(['sending', 'sent', 'completed']);
 }, 30_000);
+
+it('has a page in a minimized window drawn before it types, and lets it go once answered (live 2026-12-17)', async () => {
+  const log: string[] = [];
+  await sendAnswered('<message-content><div class="markdown"><p>OK</p></div></message-content>', { hidden: true, log });
+  await new Promise(r => setTimeout(r, 100));
+  expect(log).toEqual(['draw:true', 'sending', 'sent', 'completed', 'draw:false']);
+}, 25_000);
 
 /** Gemini's tool approval card as drawn inside an answer (live markup 2026-11-25, trimmed). */
 const CARD = '<div class="attachment-container action-card"><response-element class="no-md"><action-card><div class="container"><remy-confirmation-card-v2>' +

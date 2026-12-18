@@ -122,6 +122,8 @@
     };
     while (Date.now() - progressAt < ANSWER_IDLE_MS && Date.now() - started < ANSWER_LIMIT_MS) {
       await sleep(700);
+      // Lost when the new chat got its address, or when the app restarted.
+      if (shownState() !== 'visible' && Date.now() - drawAskedAt > 5000) { drawAskedAt = Date.now(); void message({ type: 'gemini_draw', on: true }); }
       // After an extension reload this copy can no longer report, and the new copy takes the send over
       // (the app hands it back to watch): stop here, or both would press the same cards.
       if (!current()) return { stage: 'failed', error: 'extension-reloaded' };
@@ -211,6 +213,18 @@
     return { stage: 'failed', conversationId: dom.conversationId(), error: 'answer-timeout' };
   }
 
+  let drawAskedAt = 0;
+  /** Has the browser draw this page and take its keys while it works, even in a minimized window. */
+  async function draw(on) {
+    drawAskedAt = Date.now();
+    const hidden = shownState() !== 'visible';
+    await message({ type: 'gemini_draw', on });
+    if (!on || !hidden) return;
+    // Gemini first draws what it put off while hidden, which can move the focus: let it finish.
+    for (const end = Date.now() + 2000; Date.now() < end && shownState() !== 'visible'; ) await sleep(100);
+    await sleep(TIMINGS.settleMs);
+  }
+
   async function send(command) {
     if (dom.signInState() === 'signed-out') return result(command, { stage: 'failed', error: 'signed-out', signedOut: true });
     if (dom.localized()) return result(command, { stage: 'failed', error: 'page-not-english' });
@@ -287,7 +301,7 @@
       if (!mentioned) mentioned = await dom.mentionConnector(command.connector, () => true, trustedAt);
       if (!mentioned) {
         return result(command, { stage: 'failed', error: 'connector-not-offered', connector: command.connector,
-          detail: `offered ${dom.mentionSeen?.() || 'nothing'}`.slice(0, 200) });
+          detail: `offered (page ${shownState()}) ${dom.mentionSeen?.() || 'nothing'}`.slice(0, 200) });
       }
       if (command.prompt && !(await dom.appendPrompt(` ${command.prompt}`))) {
         return result(command, { stage: 'failed', error: 'composer-unavailable', detail: 'prompt not added after the app mention' });
@@ -478,7 +492,8 @@
         await result(command, found ? { stage: 'completed', modes: found.modes, thinkingLevels: found.thinkingLevels }
           : { stage: 'failed', error: document.querySelector('[data-test-id="bard-mode-menu-button"]') ? 'mode-picker-unreadable' : 'no-model-picker' });
       } else if (command.kind === 'send') {
-        await send(command);
+        await draw(true);
+        try { await send(command); } finally { await draw(false); }
       } else if (command.kind === 'fill-app') {
         await fillApp(command);
       } else if (command.kind === 'stop') {
